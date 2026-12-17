@@ -75,7 +75,7 @@ const streamOnce = async (adapter, extra = {}) => {
 }
 
 test('plugin contract: named exports, no default export', () => {
-  assert.equal(plugin.name, 'qwen38-local-qol')
+  assert.equal(plugin.name, 'local-qol')
   assert.deepEqual(plugin.inject, ['llm'])
   assert.equal(typeof plugin.apply, 'function')
   assert.equal(plugin.default, undefined)
@@ -138,6 +138,53 @@ test('apply: a hot edit with an unservable combination warns once (loud, non-fat
   for (const handler of ctx.listeners.get('loader/volatile-update') ?? []) handler([['defaultEffort']])
   assert.equal(ctx.warnings.length, 1)
   assert.match(ctx.warnings[0], /defaultEffort "ultra" is not a declared effort/)
+})
+
+test('apply: toggling effortControl alone does not re-advertise the catalog (effort ladder stays exposed)', () => {
+  const replaces = []
+  const ctx = makeTestCtx({}, {
+    registerAdapter() { return { replace: (providers) => replaces.push(providers) } },
+  })
+  const config = { model: 'qwen3.8-27b' }
+  plugin.apply(ctx, config)
+  const fire = () => {
+    for (const handler of ctx.listeners.get('loader/volatile-update') ?? []) handler([['effortControl']])
+  }
+  // effortControl gates only the wire budget cap. The effort ladder and model
+  // metadata are unchanged, so open pickers need no catalog refresh.
+  config.effortControl = false
+  fire()
+  config.effortControl = true
+  fire()
+  assert.deepEqual(replaces, [])
+  assert.equal(ctx.warnings.length, 0)
+})
+
+test('apply: adding, renaming, or removing a named profile re-advertises the model catalog', () => {
+  const replaces = []
+  const ctx = makeTestCtx({}, {
+    registerAdapter() { return { replace: (providers) => replaces.push(providers) } },
+  })
+  const config = { model: 'legacy-main' }
+  plugin.apply(ctx, config)
+  const fire = () => {
+    for (const handler of ctx.listeners.get('loader/volatile-update') ?? []) handler([['profiles']])
+  }
+  config.profiles = {
+    'local-fast': { model: 'wire-fast', displayName: 'Fast Q', baseURL: 'http://fast:9000/v1', dialect: 'llamacpp', effortField: 'top', budgetField: 'reasoning_budget_tokens' },
+  }
+  fire()
+  assert.equal(replaces.length, 1)
+  // A display-name edit changes the selector label the catalog carries.
+  config.profiles['local-fast'].displayName = 'Fast Q2'
+  fire()
+  assert.equal(replaces.length, 2)
+  // Removing the profile withdraws its alias from the selector.
+  delete config.profiles['local-fast']
+  fire()
+  assert.equal(replaces.length, 3)
+  assert.deepEqual(replaces.at(-1), ['qwen38'])
+  assert.equal(ctx.warnings.length, 0)
 })
 
 test('apply: a model-bearing hot edit re-advertises the catalog; unrelated edits and no-ops stay silent', () => {
@@ -243,15 +290,16 @@ test('apply: never writes the home at boot (the legacy auto-apply is gone; prese
   assert.equal(writes.length, 0)
 })
 
-test('bundle patch: the fresh-install config is the llama.cpp anchor ONLY (no duplicated numbers)', () => {
-  // The bundle's cordis.patch.yml must stay a two-field anchor (dialect +
-  // baseURL). Duplicating the full config in YAML is how the 27B-era numbers
-  // (a GGUF file name, a 224K window, a 24K cap) drifted into fresh installs
-  // and contradicted config.js's aim-low policy. Every other value must come
-  // from config.js's defaults, so it must not appear in this file at all.
+test('bundle patch: the fresh-install config is the wire-routing anchor only (no duplicated numbers)', () => {
+  // The bundle's cordis.patch.yml must stay a small anchor (dialect + generic
+  // wire routing + the llama.cpp baseURL). Duplicating the full config in YAML
+  // is how the 27B-era numbers (a GGUF file name, a 224K window, a 24K cap)
+  // drifted into fresh installs and contradicted config.js's aim-low policy.
+  // Every other value comes from config.js's defaults and must not appear in
+  // this file at all.
   const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
   const keys = [...patch.matchAll(/^ {8}([a-zA-Z]\w*):/gm)].map((match) => match[1])
-  assert.deepEqual(keys, ['dialect', 'baseURL'], 'fresh-install config must carry only the anchor fields')
+  assert.deepEqual(keys, ['dialect', 'effortField', 'budgetField', 'baseURL'], 'fresh-install config carries the anchor fields plus the generic wire routing')
   assert.match(patch, /dialect: llamacpp/)
   assert.match(patch, /baseURL: http:\/\/localhost:8080\/v1/)
   // The retired 27B-era values (and the fields config.js owns) must never
@@ -261,6 +309,13 @@ test('bundle patch: the fresh-install config is the llama.cpp anchor ONLY (no du
   }
 })
 
+test('package metadata: the bundle ships the generalized local preset path with a legacy alias', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.deepEqual(pkg.dsh.bundle.patch, ['./cordis.patch.yml', './presets/local.patch.yml'])
+  assert.equal(pkg.exports['./presets/local.patch.yml'], './presets/local.patch.yml')
+  assert.equal(pkg.exports['./presets/qwen38.patch.yml'], './presets/local.patch.yml')
+})
+
 test('preset patch: references only prompt variables the host still registers', () => {
   // The prompt renderer retired the built-in {{cwd}} variable in host
   // 0.2.1-alpha.1 and a lingering reference fails request assembly
@@ -268,11 +323,17 @@ test('preset patch: references only prompt variables the host still registers', 
   // registers provider and model; anything else in this file is a time bomb.
   // The directory is supplied by the working-directory service as user
   // context, so the preset must not hand-write it.
-  const preset = readFileSync(new URL('../presets/qwen38.patch.yml', import.meta.url), 'utf8')
+  const preset = readFileSync(new URL('../presets/local.patch.yml', import.meta.url), 'utf8')
   const variables = [...preset.matchAll(/\{\{(\w+)\}\}/g)].map((match) => match[1])
   for (const variable of variables) {
     assert.ok(['provider', 'model'].includes(variable), `preset must not reference the removed prompt variable {{${variable}}}`)
   }
+})
+
+test('preset patch: publishes the fixed bilingual custom metadata for both audiences', () => {
+  const preset = readFileSync(new URL('../presets/local.patch.yml', import.meta.url), 'utf8')
+  assert.match(preset, /name: Local mode\n/)
+  assert.match(preset, /description: Local or remote OpenAI-compatible models, custom compaction for long sessions\. 本机或远程兼容模型，自定义压缩适配长会话。/)
 })
 
 test('preset patch: no references to host surfaces retired in 0.2.2-alpha.2', () => {
@@ -284,7 +345,7 @@ test('preset patch: no references to host surfaces retired in 0.2.2-alpha.2', ()
   // retired backgroundMode and modelSelectionSettings for modelSelection +
   // modelDiscovery. This guard pins the 2026-10 host drift: a future roster
   // re-sync must not reintroduce the retired exports or config keys.
-  const preset = readFileSync(new URL('../presets/qwen38.patch.yml', import.meta.url), 'utf8')
+  const preset = readFileSync(new URL('../presets/local.patch.yml', import.meta.url), 'utf8')
   for (const retired of [
     '@deepseek-ai/dsh-tool-subagent-control/list-agents',
     'backgroundMode:',

@@ -3,5 +3,9 @@
   "version": "0.1.5-rc.2",
   "description": "Node-test stand-in for the real ui-primitives package (see index.js).",
   "type": "module",
-  "main": "index.js"
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./index.js"
+  }
 }

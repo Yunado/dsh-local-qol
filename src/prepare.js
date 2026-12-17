@@ -6,7 +6,7 @@
  * backend stays independent of the installed compaction-basic's internal
  * summarizer exports.
  *
- * @module dsh-qwen38-local-qol/prepare
+ * @module dsh-local-qol/prepare
  */
 
 /** Trim policy for the summarizer prefill. */
@@ -37,16 +37,16 @@ const CAP_RATIO_MAX = 2
  * @returns the resolved knobs.
  */
 export function resolveTrimKnobs(env = process.env) {
-  const images = env.DSH_QWEN38_SUMMARIZE_IMAGES === 'keep' || env.DSH_QWEN38_SUMMARIZE_IMAGES === 'strip'
-    ? env.DSH_QWEN38_SUMMARIZE_IMAGES
+  const images = (env.DSH_LOCAL_QOL_SUMMARIZE_IMAGES ?? env.DSH_QWEN38_SUMMARIZE_IMAGES) === 'keep' || (env.DSH_LOCAL_QOL_SUMMARIZE_IMAGES ?? env.DSH_QWEN38_SUMMARIZE_IMAGES) === 'strip'
+    ? (env.DSH_LOCAL_QOL_SUMMARIZE_IMAGES ?? env.DSH_QWEN38_SUMMARIZE_IMAGES)
     : DEFAULT_TRIM_KNOBS.images
-  const keepTurns = /^\d+$/.test(env.DSH_QWEN38_SUMMARIZE_KEEP_TURNS ?? '')
-    ? Number.parseInt(env.DSH_QWEN38_SUMMARIZE_KEEP_TURNS, 10)
+  const keepTurns = /^\d+$/.test((env.DSH_LOCAL_QOL_SUMMARIZE_KEEP_TURNS ?? env.DSH_QWEN38_SUMMARIZE_KEEP_TURNS) ?? '')
+    ? Number.parseInt((env.DSH_LOCAL_QOL_SUMMARIZE_KEEP_TURNS ?? env.DSH_QWEN38_SUMMARIZE_KEEP_TURNS), 10)
     : DEFAULT_TRIM_KNOBS.keepTurns
-  const toolChars = /^\d+$/.test(env.DSH_QWEN38_SUMMARIZE_TOOL_CHARS ?? '')
-    ? Number.parseInt(env.DSH_QWEN38_SUMMARIZE_TOOL_CHARS, 10)
+  const toolChars = /^\d+$/.test((env.DSH_LOCAL_QOL_SUMMARIZE_TOOL_CHARS ?? env.DSH_QWEN38_SUMMARIZE_TOOL_CHARS) ?? '')
+    ? Number.parseInt((env.DSH_LOCAL_QOL_SUMMARIZE_TOOL_CHARS ?? env.DSH_QWEN38_SUMMARIZE_TOOL_CHARS), 10)
     : DEFAULT_TRIM_KNOBS.toolChars
-  const capRatioRaw = Number.parseFloat(env.DSH_QWEN38_SUMMARIZE_CAP_RATIO ?? '')
+  const capRatioRaw = Number.parseFloat((env.DSH_LOCAL_QOL_SUMMARIZE_CAP_RATIO ?? env.DSH_QWEN38_SUMMARIZE_CAP_RATIO) ?? '')
   const capRatio = Number.isFinite(capRatioRaw) && capRatioRaw >= CAP_RATIO_MIN && capRatioRaw <= CAP_RATIO_MAX
     ? capRatioRaw
     : DEFAULT_TRIM_KNOBS.capRatio

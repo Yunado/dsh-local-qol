@@ -42,6 +42,33 @@ test('backend: compactIfNeeded applies the live compactThresholdPct as the thres
   }
 })
 
+test('backend: auto and manual token triggers set the ratio independently while legacy percent still works', async () => {
+  const original = BasicCompactionEngine.prototype.compactIfNeeded
+  const seen = []
+  try {
+    BasicCompactionEngine.prototype.compactIfNeeded = async function () {
+      seen.push({ thresholdRatio: this.config.thresholdRatio, headroomTokens: this.config.headroomTokens })
+      return null
+    }
+    await engineWith(ctxWithSection({ compactTriggerAuto: true, contextWindow: 131072, maxTokens: 32768, compactThresholdPct: 90 }))
+      .compactIfNeeded('agent', 'pressure', undefined)
+    await engineWith(ctxWithSection({ compactTriggerAuto: false, compactTriggerTokens: 70000, contextWindow: 131072, maxTokens: 32768 }))
+      .compactIfNeeded('agent', 'pressure', undefined)
+    await engineWith(ctxWithSection({ compactTriggerTokens: 500000, contextWindow: 131072, maxTokens: 32768 }))
+      .compactIfNeeded('agent', 'pressure', undefined)
+    await engineWith(ctxWithSection({ compactTriggerTokens: 0, compactThresholdPct: 85, contextWindow: 131072, maxTokens: 32768 }))
+      .compactIfNeeded('agent', 'pressure', undefined)
+    assert.deepEqual(seen, [
+      { thresholdRatio: 90112 / 131072, headroomTokens: 8192 },
+      { thresholdRatio: 70000 / 131072, headroomTokens: 8192 },
+      { thresholdRatio: 90112 / 131072, headroomTokens: 8192 },
+      { thresholdRatio: 0.85, headroomTokens: 8192 },
+    ])
+  } finally {
+    BasicCompactionEngine.prototype.compactIfNeeded = original
+  }
+})
+
 test('backend: the wall guard shrinks to a quarter of the pressure budget on narrow lines', async () => {
   const original = BasicCompactionEngine.prototype.compactIfNeeded
   const seen = []
@@ -290,6 +317,76 @@ test('backend: without a resolvable geometry the pinned row cap stands unchanged
     const backend = engineWith(ctxWithGeometry({}))
     await backend.summarize({ messages: prefillOf(50000) }, 'agent', undefined)
     assert.deepEqual(seen, [24576])
+  } finally {
+    BasicCompactionEngine.prototype.summarize = original
+  }
+})
+
+test('backend: custom profiles become exact model policies while the default stays the global fallback', async () => {
+  const original = BasicCompactionEngine.prototype.compactIfNeeded
+  const seen = []
+  try {
+    BasicCompactionEngine.prototype.compactIfNeeded = async function () {
+      seen.push({ thresholdRatio: this.config.thresholdRatio, headroomTokens: this.config.headroomTokens, modelPolicies: this.config.modelPolicies })
+      return null
+    }
+    const section = {
+      compactThresholdPct: 70, contextWindow: 131072, maxTokens: 32768, model: 'legacy-main',
+      thinkingBudgets: { low: 2048, medium: 4096, high: 8192, xhigh: 16384, max: 16384 },
+      profiles: {
+        'local-fast': {
+          compactThresholdPct: 85, contextWindow: 262144, maxTokens: 57344,
+          thinkingBudgets: { low: 8192, medium: 16384, high: 32768, xhigh: 32768, max: 32768 },
+          summarize: { images: 'strip', keepTurns: 0, toolChars: 1000 },
+        },
+      },
+    }
+    await engineWith(ctxWithSection(section)).compactIfNeeded('agent', 'pressure', undefined)
+    assert.equal(seen[0].thresholdRatio, 0.7)
+    assert.equal(seen[0].headroomTokens, 8192)
+    const fast = seen[0].modelPolicies.find((policy) => policy.model === 'local-fast')
+    assert.deepEqual(fast, {
+      provider: 'qwen38', model: 'local-fast', thresholdRatio: 0.85,
+      headroomTokens: 14336, maxTokens: 57344,
+    })
+  } finally {
+    BasicCompactionEngine.prototype.compactIfNeeded = original
+  }
+})
+
+test('backend: summarize follows the routed custom profile geometry and trim knobs, setting its exact policy cap', async () => {
+  const original = BasicCompactionEngine.prototype.summarize
+  const seen = []
+  try {
+    BasicCompactionEngine.prototype.summarize = async function (input) { seen.push({ maxTokens: this.config.maxTokens, modelPolicies: this.config.modelPolicies, messages: input.messages }); return { blocks: [] } }
+    const section = {
+      compactThresholdPct: 70, contextWindow: 131072, maxTokens: 32768, model: 'legacy-main',
+      thinkingBudgets: { low: 2048, medium: 4096, high: 8192, xhigh: 16384, max: 16384 },
+      summarize: { images: 'strip', keepTurns: 5, toolChars: 2000, capRatio: 0.75 },
+      profiles: {
+        'local-fast': {
+          compactThresholdPct: 85, contextWindow: 262144, maxTokens: 57344,
+          thinkingBudgets: { low: 8192, medium: 16384, high: 32768, xhigh: 32768, max: 32768 },
+          summarize: { images: 'strip', keepTurns: 0, toolChars: 1000, capRatio: 0.75 },
+        },
+      },
+    }
+    const agent = {
+      session: { requestHeader: () => ({ config: { provider: 'qwen38', model: 'local-fast' } }) },
+      options: { provider: 'qwen38', model: 'local-fast' },
+    }
+    const messages = [
+      { role: 'assistant', content: [{ type: 'reasoning', text: 'old thinking' }, { type: 'text', text: 't' }] },
+      { role: 'user', content: [{ type: 'text', text: 'q' }] },
+    ]
+    await engineWith(ctxWithSection(section)).summarize({ messages }, agent, undefined)
+    assert.equal(seen.length, 1)
+    assert.deepEqual(seen[0].messages[0].content, [{ type: 'text', text: 't' }])
+    const fast = seen[0].modelPolicies.find((policy) => policy.model === 'local-fast')
+    assert.equal(fast.thresholdRatio, 0.85)
+    assert.equal(fast.headroomTokens, 14336)
+    assert.equal(fast.maxTokens, 57344)
+    assert.equal(seen[0].maxTokens, 57344)
   } finally {
     BasicCompactionEngine.prototype.summarize = original
   }

@@ -66,9 +66,10 @@ test('resolveConfig: displayName resolves row over env and stays unset without e
 test('resolveConfig: defaultEffort defaults to medium, row beats env, invalid effort fails loud', () => {
   const env = { DSH_QWEN38_DEFAULT_EFFORT: 'low' }
   assert.equal(resolveConfig({}, env).defaultEffort, 'low')
-  assert.equal(resolveConfig({ defaultEffort: 'xhigh' }, env).defaultEffort, 'xhigh')
+  assert.equal(resolveConfig({ defaultEffort: 'xhigh' }, env).defaultEffort, 'max')
+  assert.equal(resolveConfig({ defaultEffort: 'max' }, {}).defaultEffort, 'max')
   assert.equal(resolveConfig({}, {}).defaultEffort, 'medium')
-  assert.throws(() => resolveConfig({ defaultEffort: 'max' }, {}), /defaultEffort "max" is not a declared effort/)
+  assert.throws(() => resolveConfig({ defaultEffort: 'ultra' }, {}), /defaultEffort "ultra" is not a declared effort/)
   assert.equal(resolveConfig({ defaultEffort: 'off' }, {}).defaultEffort, 'off')
 })
 
@@ -107,7 +108,13 @@ test('resolveConfig: budget map drops malformed entries, falls back when all dro
   // The default defaultEffort (medium) must be a declared effort, so the
   // partial-budget case names one explicitly; an all-drop map keeps the
   // built-in budgets, where medium is declared.
-  assert.deepEqual(resolveConfig({ thinkingBudgets: { low: 100, medium: 'x', xhigh: -3 }, defaultEffort: 'low' }, {}).thinkingBudgets, { low: 100 })
+  assert.deepEqual(resolveConfig({ thinkingBudgets: { low: 100, medium: 'x', xhigh: -3 }, defaultEffort: 'low' }, {}).thinkingBudgets, {
+    low: 100,
+    medium: DEFAULT_THINKING_BUDGETS.medium,
+    high: DEFAULT_THINKING_BUDGETS.high,
+    xhigh: DEFAULT_THINKING_BUDGETS.xhigh,
+    max: DEFAULT_THINKING_BUDGETS.max,
+  })
   assert.deepEqual(resolveConfig({ thinkingBudgets: { low: 'x' } }, {}).thinkingBudgets, DEFAULT_THINKING_BUDGETS)
 })
 
@@ -175,4 +182,86 @@ test('resolveConfig: volatile leaf refs (0.2.0 hosts) unwrap, nested included, a
   const switched = resolveConfig({ ...config, line: createVolatile('ninfer') }, {})
   assert.equal(switched.dialect, 'ninfer')
   assert.equal(switched.model, 'ninfer-line')
+})
+
+test('resolveConfig: a per-line thinkingLevelMap wins; an empty map falls back to the top-level one', () => {
+  const base = {
+    line: 'llamacpp', dialect: 'llamacpp', thinkingLevelMap: { xhigh: 'high' },
+    lines: { llamacpp: { thinkingLevelMap: { medium: 'high' } } },
+  }
+  assert.deepEqual(resolveConfig(base, {}).thinkingLevelMap, { medium: 'high' })
+  const empty = {
+    line: 'llamacpp', dialect: 'llamacpp', thinkingLevelMap: { xhigh: 'high' },
+    lines: { llamacpp: { thinkingLevelMap: {} } },
+  }
+  assert.deepEqual(resolveConfig(empty, {}).thinkingLevelMap, { xhigh: 'high', max: 'high' })
+})
+test('resolveConfig: DSH_LOCAL_QOL_* env wins, legacy DSH_QWEN38_* env still reads', () => {
+  assert.equal(resolveConfig({}, { DSH_LOCAL_QOL_MODEL: 'new-model' }).model, 'new-model')
+  assert.equal(resolveConfig({}, { DSH_QWEN38_MODEL: 'legacy-model' }).model, 'legacy-model')
+  assert.equal(resolveConfig({}, { DSH_LOCAL_QOL_MODEL: 'new-model', DSH_QWEN38_MODEL: 'legacy-model' }).model, 'new-model')
+})
+test('resolveConfig: generic field routing defaults from the dialect and overrides explicitly', () => {
+  assert.equal(resolveConfig({ dialect: 'llamacpp' }, {}).effortField, 'kwargs')
+  assert.equal(resolveConfig({ dialect: 'llamacpp' }, {}).budgetField, 'reasoning_budget_tokens')
+  assert.equal(resolveConfig({ dialect: 'omlx' }, {}).budgetField, 'thinking_budget')
+  assert.equal(resolveConfig({ dialect: 'omlx' }, {}).effortField, 'top')
+  const explicit = resolveConfig({ dialect: 'llamacpp', effortField: 'top', budgetField: 'none' }, {})
+  assert.equal(explicit.effortField, 'top')
+  assert.equal(explicit.budgetField, 'none')
+  assert.throws(() => resolveConfig({ effortField: 'bogus' }, {}), /effortField/)
+  assert.throws(() => resolveConfig({ budgetField: 'bogus' }, {}), /budgetField/)
+})
+test('resolveConfig: legacy top-only budgets/map expand onto high/max; explicit new tiers win', () => {
+  const legacy = resolveConfig({
+    thinkingBudgets: { low: 1024, medium: 2048, xhigh: 8192 },
+    thinkingLevelMap: { medium: 'high', xhigh: 'max' },
+  }, {})
+  assert.deepEqual(legacy.thinkingBudgets, { low: 1024, medium: 2048, high: 8192, xhigh: 8192, max: 8192 })
+  assert.deepEqual(legacy.thinkingLevelMap, { medium: 'high', xhigh: 'max', max: 'max' })
+  const explicit = resolveConfig({
+    thinkingBudgets: { low: 1024, medium: 2048, high: 4096, xhigh: 6144, max: 8192 },
+    thinkingLevelMap: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
+  }, {})
+  assert.deepEqual(explicit.thinkingBudgets, { low: 1024, medium: 2048, high: 4096, xhigh: 6144, max: 8192 })
+  assert.deepEqual(explicit.thinkingLevelMap, { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' })
+})
+test('resolveConfig: empty thinkingLevelMap entries clear manual overrides for auto discovery', () => {
+  const resolved = resolveConfig({ thinkingLevelMap: { low: 'low', medium: '', high: '   ', xhigh: '', max: '' } }, {})
+  assert.deepEqual(resolved.thinkingLevelMap, { low: 'low' })
+})
+test('resolveConfig: effortControl defaults on and survives explicit off', () => {
+  assert.equal(resolveConfig({}, {}).effortControl, true)
+  assert.equal(resolveConfig({ effortControl: false }, {}).effortControl, false)
+})
+
+test('resolveConfig: named profiles resolve independently while the top-level form stays the legacy default', () => {
+  const resolved = resolveConfig({
+    model: 'legacy-main',
+    displayName: '',
+    profiles: {
+      'local-fast': {
+        displayName: 'Fast Q', model: 'wire-fast', baseURL: 'http://fast:9000/v1', dialect: 'llamacpp',
+        effortField: 'top', budgetField: 'reasoning_budget_tokens',
+        contextWindow: 200000, maxTokens: 30000, compactThresholdPct: 75,
+        thinkingBudgets: { low: 1024, medium: 4096, high: 8192, xhigh: 16384, max: 16384 },
+        thinkingLevelMap: { medium: 'high' }, defaultEffort: 'medium', effortControl: true,
+      },
+      skipped: null,
+    },
+  }, {})
+  assert.equal(resolved.model, 'legacy-main')
+  assert.deepEqual(Object.keys(resolved.profiles), ['local-fast'])
+  const fast = resolved.profiles['local-fast']
+  assert.equal(fast.id, 'local-fast')
+  assert.equal(fast.model, 'wire-fast')
+  assert.equal(fast.displayName, 'Fast Q')
+  assert.equal(fast.baseURL, 'http://fast:9000/v1')
+  assert.equal(fast.contextWindow, 200000)
+  assert.equal(fast.maxTokens, 30000)
+  assert.deepEqual(fast.thinkingLevelMap, { medium: 'high' })
+  assert.equal(fast.defaultEffort, 'medium')
+  assert.equal(fast.effortControl, true)
+  // Custom profiles do not re-enter line selection or carry other profiles.
+  assert.deepEqual(fast.profiles, {})
 })

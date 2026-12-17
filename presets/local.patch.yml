@@ -1,36 +1,31 @@
-# qwen38 agent preset for the local Qwen3.8 line: the shipped standard roster
-# with the compaction-basic row served by the qol backend (src/backend.js), so
-# summaries stop burning the line output cap on thinking, and the tool-result
-# pruner tuned for local models. Declared by this package's bundle patch list;
-# the registry default is pointed at qwen38 below.
+# Local mode agent preset. The session-bound preset id is `local` (renamed
+# from the qwen38-era id in v0.4.0; sessions created before that need the
+# preset field migrated from `qwen38` to `local`). The loader row id is
+# `preset-local`; @deepseek-ai/dsh-agent-preset is the host's preset
+# implementation plugin; the compact short display name is Local mode.
 - insert:
-    - id: preset-qwen38
+    - id: preset-local
       name: '@deepseek-ai/dsh-agent-preset'
       config:
-        id: qwen38
-        # The card identity on the Agent presets page. rc.2 renders one
-        # unlocalized string per field (built-in presets localize through a
-        # host-owned whitelist dictionary third parties cannot enter, and
-        # `!!js` in a group entry's config is never interpolated), so the
-        # bilingual copy rides in the string itself, "/" separated.
-        name: Qwen38
-        description: Custom compaction / 自定义压缩
+        id: local
+        # Custom presets publish one fixed string (stock DSH has no
+        # locale-aware custom metadata). The short English name fits the card
+        # and session/composer labels; the description is one sentence per
+        # language and fits the card's four-line clamp completely.
+        name: Local mode
+        description: Local or remote OpenAI-compatible models, custom compaction for long sessions. 本机或远程兼容模型，自定义压缩适配长会话。
         order: 5
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              # No `suffix` here on purpose: the host's prompt renderer removed
-              # the built-in current-directory prompt variable in 0.2.1-alpha.1
-              # (a lingering reference fails request assembly fail-closed), and
-              # the working-directory service now supplies the directory as
-              # user context, so a hand-written clause is both broken and
-              # redundant.
               prefix: You are a coding agent powered by the {{model}} model.
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
               maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
           - id: tool-bash
             name: '@deepseek-ai/dsh-tool-bash'
             disabled: !!js process.platform === 'win32'
@@ -45,8 +40,13 @@
               sampleOverCapGlobResults: false
           - id: tool-jobs
             name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-schedule
+            name: '@deepseek-ai/dsh-tool-schedule'
           - id: skill-filesystem
             name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
           - id: command-goal
@@ -63,7 +63,7 @@
                 name: '@deepseek-ai/dsh-plan-mode'
                 config:
                   section: |
-                    You are in plan mode. Stay in plan mode until exit_plan_mode succeeds or the user switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
 
                     Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
 
@@ -82,7 +82,7 @@
               toolResultPruner: true
             config:
               - id: compaction-basic
-                name: dsh-qwen38-local-qol/backend
+                name: dsh-local-qol/backend
                 config:
                   maxTokens: 24576
                   # Stock default 65536 clamps the trigger to W-O-B and nullifies
@@ -108,6 +108,8 @@
             config:
               - id: tool-subagent-control
                 name: '@deepseek-ai/dsh-tool-subagent-control'
+                config:
+                  interrupt: false
               - id: tool-subagent
                 name: '@deepseek-ai/dsh-tool-subagent'
                 config:
@@ -120,32 +122,12 @@
                 config:
                   provider: fork
                   toolName: subagent_fork
-              - id: tool-subagent-codex
-                name: '@deepseek-ai/dsh-tool-subagent'
-                disabled: true
-                config:
-                  provider: codex
-                  toolName: subagent_codex
-                  maxDepth: provider-managed
-              - id: tool-subagent-claude-code
-                name: '@deepseek-ai/dsh-tool-subagent'
-                disabled: true
-                config:
-                  provider: claude-code
-                  toolName: subagent_claude_code
-                  maxDepth: provider-managed
               - id: workflow-ptc
                 name: '@deepseek-ai/dsh-workflow-ptc'
                 config:
                   provider: spawn
               - id: tool-workflow
                 name: '@deepseek-ai/dsh-tool-workflow'
-              - id: tool-ralph
-                name: '@deepseek-ai/dsh-tool-ralph'
-                disabled: true
-                config:
-                  subagentProvider: spawn
-                  maxRounds: 64
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
           - id: tool-todo
@@ -157,14 +139,21 @@
             config:
               fetch: true
               searchTimeoutMs: 60000
+          - id: tool-cordis
+            name: '@deepseek-ai/dsh-tool-cordis'
           - id: present
             name: '@deepseek-ai/dsh-tool-present'
+          - id: tool-document
+            name: '@deepseek-ai/dsh-tool-document'
           - id: tool-plugin-manager
             name: '@deepseek-ai/dsh-plugin-manager/tools'
+            disabled: !!js "!ctx.get('profileContext')"
+          - id: tool-plugin-market
+            name: '@deepseek-ai/dsh-plugin-market/tools'
             disabled: true
 
-# Point the profile's preset registry default at qwen38 for new sessions.
+# Point the profile's preset registry default at local for new sessions.
 # The user's selection in Settings (volatile selectedDefault) always wins.
 - id: agent-preset-registry
   config:
-    default: qwen38
+    default: local

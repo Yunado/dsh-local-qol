@@ -15,7 +15,7 @@ import { build } from 'esbuild'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { Script } from 'node:vm'
 
-const PACKAGE_ID = 'dsh-qwen38-local-qol'
+const PACKAGE_ID = 'dsh-local-qol'
 
 const result = await build({
   entryPoints: ['src/client-entry.js'],
@@ -23,7 +23,7 @@ const result = await build({
   format: 'cjs',
   platform: 'browser',
   target: 'es2022',
-  external: ['react', '@deepseek-ai/dsh-client-ui-primitives'],
+  external: ['react', '@deepseek-ai/dsh-client-ui-primitives/client'],
   loader: { '.css': 'text' },
   write: false,
   logLevel: 'silent',
@@ -61,10 +61,11 @@ const primitivesStub = {
   Input: () => null,
   StateDot: () => null,
   Switch: () => null,
+  Tooltip: () => null,
 }
 const externalRequire = (specifier) => {
   if (specifier === 'react') return reactStub
-  if (specifier === '@deepseek-ai/dsh-client-ui-primitives') return primitivesStub
+  if (specifier === '@deepseek-ai/dsh-client-ui-primitives/client' || specifier === '@deepseek-ai/dsh-client-ui-primitives') return primitivesStub
   throw new Error(`unexpected external ${specifier}`)
 }
 // Classic-script execution in a fresh global context (node:vm) — the same

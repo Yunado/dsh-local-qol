@@ -9,19 +9,25 @@
  * `--experimental-import-text`, which is why the CSS import lives in this
  * entry file instead of `client.js`.
  *
- * @module dsh-qwen38-local-qol/client-entry
+ * @module dsh-local-qol/client-entry
  */
 import cssText from './client.css'
-import { apply, compactionStatusCopy, compactionStatusState, inject, name, toDraft } from './client.js'
+import { apply, inject, name, toDraft } from './client.js'
 
-// Inject the page sheet once per document. The settings dialog may remount
-// the section (tab switch, plugin update) without a page reload, so the
-// guard is on the marker, not on module identity.
-if (typeof document !== 'undefined' && document.querySelector('style[data-dsh-qol]') === null) {
-  const style = document.createElement('style')
-  style.setAttribute('data-dsh-qol', '')
-  style.textContent = cssText
-  document.head.appendChild(style)
+// Inject the page sheet once per document; a remounted/updated section
+// REPLACES the existing sheet so a hot plugin update never leaves the old
+// stylesheet attached (the stale-sheet symptom is new class names with old
+// geometry, e.g. mapping rows falling back to stacked block layout).
+if (typeof document !== 'undefined') {
+  const existing = document.querySelector('style[data-dsh-qol]')
+  if (existing !== null) {
+    existing.textContent = cssText
+  } else {
+    const style = document.createElement('style')
+    style.setAttribute('data-dsh-qol', '')
+    style.textContent = cssText
+    document.head.appendChild(style)
+  }
 }
 
-export { apply, compactionStatusCopy, compactionStatusState, inject, name, toDraft }
+export { apply, inject, name, toDraft }

@@ -8,7 +8,7 @@
  *
  * Nothing here does I/O, so every mapping decision is directly testable.
  *
- * @module dsh-qwen38-local-qol/wire
+ * @module dsh-local-qol/wire
  */
 
 import { DEFAULT_THINKING_BUDGETS } from './config.js'
@@ -132,7 +132,7 @@ function messageContent(message, imageDataUrls = new Map()) {
       continue
     }
     throw new Error(
-      `dsh-qwen38-local-qol: cannot send a "${block.type}" content block; `
+      `dsh-local-qol: cannot send a "${block.type}" content block; `
       + 'this adapter supports text, image, tool-result, reasoning, and tool-call',
     )
   }
@@ -226,10 +226,38 @@ function toolResultMessages(message, imageDataUrls = new Map()) {
 }
 
 /**
+ * Render one host developer message into a plain system note. Text blocks ride
+ * verbatim; tool-addition / tool-removal blocks become one factual sentence
+ * naming what changed (no recovery advice: the diff shows what changed, not
+ * why). Returns '' when the message carries nothing renderable.
+ * @param message - one harness developer message.
+ * @returns the note text (already control-token scrubbed).
+ */
+function developerMessageText(message) {
+  const parts = []
+  const added = []
+  const removed = []
+  for (const block of message.content ?? []) {
+    if (block.type === 'text' && typeof block.text === 'string') parts.push(block.text)
+    else if (block.type === 'tool-addition' && typeof block.toolName === 'string') added.push(block.toolName)
+    else if (block.type === 'tool-removal' && typeof block.toolName === 'string') removed.push(block.toolName)
+  }
+  if (added.length > 0 || removed.length > 0) {
+    const changes = []
+    if (removed.length > 0) changes.push(`Removed: ${removed.join(', ')}`)
+    if (added.length > 0) changes.push(`Added: ${added.join(', ')}`)
+    parts.push(`Note: the tool list changed. ${changes.join('. ')}.`)
+  }
+  return scrubControlTokens(parts.join('\n'))
+}
+
+/**
  * Map the harness conversation to OpenAI messages. `options.system` is
  * prepended as the system slot. Assistant reasoning blocks ride the standard
  * `reasoning_content` field (the #1198 hardening default: signature-less
  * thinking blocks are not silently dropped), and tool calls ride `tool_calls`.
+ * Developer messages (the host's tool-roster updates) become short system
+ * notes naming what changed, so a small local model sees a tool vanish.
  * @param options - the assembled {@link GenerateOptions}.
  * @param imageDataUrls - map from image block identity to data URL; blocks
  *   without an entry degrade to the placeholder.
@@ -240,6 +268,11 @@ export function toOpenAiMessages(options, imageDataUrls = new Map()) {
   if (options.system) messages.push({ role: 'system', content: scrubControlTokens(options.system) })
   const source = options.messages ?? []
   for (const [index, message] of source.entries()) {
+    if (message.role === 'developer') {
+      const note = developerMessageText(message)
+      if (note !== '') messages.push({ role: 'system', content: note })
+      continue
+    }
     if (message.role === 'assistant') {
       let text = ''
       let reasoning = ''
@@ -340,11 +373,13 @@ export function usesTopLevelEffort(dialect) {
  * @param imageDataUrls - map from image block to its `data:` URL (when the
  *   attachment service resolved the bytes); blocks without an entry degrade
  *   to a text placeholder.
+ * @param wireModel - exact server-side model id; custom profiles route by a
+ *   stable local id but send this configured wire alias.
  * @returns the JSON body to POST.
  */
-export function buildQwenBody(options, fallbackModel, config, imageDataUrls) {
+export function buildQwenBody(options, fallbackModel, config, imageDataUrls, wireModel = options.model || fallbackModel) {
   const body = {
-    model: options.model || fallbackModel,
+    model: wireModel,
     messages: toOpenAiMessages(options, imageDataUrls),
     stream: true,
   }
@@ -369,6 +404,12 @@ export function buildQwenBody(options, fallbackModel, config, imageDataUrls) {
   // for the visible result (the stock llm-deepseek adapter does the same).
   const auxiliary = options.purpose === 'compaction' || options.purpose === 'session-title'
   const effort = typeof options.reasoningEffort === 'string' ? options.reasoningEffort : undefined
+  // Effort name and thinking stay on whenever a non-off effort is selected;
+  // `effortControl` gates only the per-tier reasoning budget cap. With the cap
+  // off the selected effort name is still sent (through the manual mapping if
+  // one is set) and thinking stays enabled, bounded only by the output cap.
+  // Auxiliary calls still force thinking off so their output cap stays for
+  // the visible result.
   const thinkingOn = !auxiliary && effort !== undefined && effort !== 'off'
   const kwargs = { enable_thinking: thinkingOn }
   // Auxiliary calls want text only. The tools stay in the request, so it
@@ -378,27 +419,30 @@ export function buildQwenBody(options, fallbackModel, config, imageDataUrls) {
   if (auxiliary && body.tools) body.tool_choice = 'none'
   if (thinkingOn) {
     const wireEffort = config.thinkingLevelMap?.[effort] ?? effort
-    if (usesTopLevelEffort(config.dialect)) {
-      body.reasoning_effort = wireEffort
-    } else {
-      kwargs.reasoning_effort = wireEffort
-    }
+    // Field routing (generic OpenAI-compatible): top-level reasoning_effort,
+    // template kwargs, or both. A config without an explicit routing falls
+    // back to its dialect's historical placement.
+    const effortField = config.effortField ?? (usesTopLevelEffort(config.dialect) ? 'top' : 'kwargs')
+    if (effortField === 'top' || effortField === 'both') body.reasoning_effort = wireEffort
+    if (effortField === 'kwargs' || effortField === 'both') kwargs.reasoning_effort = wireEffort
   }
   body.chat_template_kwargs = kwargs
 
   // Per-level hard cap; when the selected level has no budget configured,
-  // fall back to the xhigh tier value so a thinking-on request is always
+  // fall back to the max tier value so a capped thinking-on request is always
   // capped (a missing per-level entry must not mean "think without a cap").
-  // The field travels per dialect: oMLX natively reads `thinking_budget`,
-  // every other line reads `reasoning_budget_tokens`.
+  // The cap follows the effort name only when effortControl is on; the field
+  // travels per dialect: oMLX natively reads `thinking_budget`, every other
+  // line reads `reasoning_budget_tokens`.
   const budgets = config.thinkingBudgets
-  const budget = !thinkingOn
+  const budget = !thinkingOn || config.effortControl === false
     ? undefined
     : typeof budgets?.[effort] === 'number'
       ? budgets[effort]
-      : budgets?.xhigh ?? DEFAULT_THINKING_BUDGETS.xhigh
+      : budgets?.max ?? budgets?.xhigh ?? DEFAULT_THINKING_BUDGETS.max
   if (typeof budget === 'number') {
-    body[config.dialect === 'omlx' ? 'thinking_budget' : 'reasoning_budget_tokens'] = budget
+    const budgetField = config.budgetField ?? (config.dialect === 'omlx' ? 'thinking_budget' : 'reasoning_budget_tokens')
+    if (budgetField !== 'none') body[budgetField] = budget
   }
 
   return body
@@ -618,7 +662,7 @@ export function createChunkTranslator() {
       // proxy ended it with [DONE]) may hold a cut-off answer or tool call, so
       // it fails rather than reporting a stop.
       if (!finishReason) {
-        const error = new Error('dsh-qwen38-local-qol: the stream ended without a finish_reason, so the response may be incomplete')
+        const error = new Error('dsh-local-qol: the stream ended without a finish_reason, so the response may be incomplete')
         error.code = PROVIDER_PROTOCOL_ERROR_CODE
         throw error
       }
@@ -653,7 +697,7 @@ export function parseFrame(payload) {
   try {
     frame = JSON.parse(payload)
   } catch (cause) {
-    const error = new Error(`dsh-qwen38-local-qol: server sent a stream frame that is not JSON: ${cause.message}`)
+    const error = new Error(`dsh-local-qol: server sent a stream frame that is not JSON: ${cause.message}`)
     error.code = PROVIDER_PROTOCOL_ERROR_CODE
     error.cause = cause
     throw error
@@ -670,7 +714,7 @@ export function assertNoProviderError(frame) {
   const error = frame?.error
   if (!error) return
   const message = typeof error === 'string' ? error : (error.message ?? JSON.stringify(error))
-  const failure = new Error(`dsh-qwen38-local-qol: server reported an error: ${message}`)
+  const failure = new Error(`dsh-local-qol: server reported an error: ${message}`)
   failure.code = PROVIDER_ERROR_CODE
   throw failure
 }

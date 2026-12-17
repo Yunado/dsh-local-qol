@@ -21,12 +21,26 @@ import {
 import { DEFAULT_TRIM_KNOBS } from '../src/prepare.js'
 
 test('NS: the plugin owns one lowercase hyphenated namespace', () => {
-  assert.equal(NS, 'qwen38-local-qol')
+  assert.equal(NS, 'local-qol')
 })
 
 test('validateSection: an out-of-range compaction trigger fails loud', () => {
   assert.throws(() => validateSection({ compactThresholdPct: 49 }), /compactThresholdPct/)
   assert.throws(() => validateSection({ compactThresholdPct: 100 }), /compactThresholdPct/)
+  // Dormant budgets do not ride a request when the budget cap is OFF or the
+  // budget field is disabled; client save gate and server validation agree.
+  assert.doesNotThrow(() => validateSection({
+    effortControl: false, maxTokens: 10000,
+    thinkingBudgets: { low: 4096, medium: 16384, high: 16384, max: 16384 }, defaultThinkingBudget: 16384,
+  }))
+  assert.doesNotThrow(() => validateSection({
+    budgetField: 'none', maxTokens: 10000,
+    thinkingBudgets: { low: 4096, medium: 16384, high: 16384, max: 16384 }, defaultThinkingBudget: 16384,
+  }))
+  assert.throws(() => validateSection({
+    effortControl: true, maxTokens: 10000,
+    thinkingBudgets: { medium: 16384 }, defaultThinkingBudget: 16384,
+  }), /thinkingBudgets\["medium"\]/)
   assert.throws(() => validateSection({ compactThresholdPct: 80.5 }), /compactThresholdPct/)
   validateSection({ compactThresholdPct: 50 })
   validateSection({ compactThresholdPct: 99 })
@@ -75,8 +89,14 @@ test('sectionSchema: a fully-default value opens on the general default (llama.c
   assert.equal(resolved.apiKey, '')
   assert.equal(resolved.contextWindow, DEFAULT_CONTEXT_WINDOW)
   assert.equal(resolved.maxTokens, DEFAULT_MAX_TOKENS)
-  assert.deepEqual(resolved.thinkingBudgets, DEFAULT_THINKING_BUDGETS)
-  assert.equal(resolved.defaultThinkingBudget, DEFAULT_THINKING_BUDGETS.xhigh)
+  // Upper tiers stay absent from the resolved schema so pre-v0.4 top-only
+  // xhigh profiles remain distinguishable for upward migration; toDraft and
+  // resolveConfig supply the built-in defaults for absent tiers.
+  assert.deepEqual(resolved.thinkingBudgets, {
+    low: DEFAULT_THINKING_BUDGETS.low,
+    medium: DEFAULT_THINKING_BUDGETS.medium,
+  })
+  assert.equal(resolved.defaultThinkingBudget, DEFAULT_THINKING_BUDGETS.max)
   assert.equal(resolved.defaultEffort, 'medium')
   assert.deepEqual(resolved.thinkingLevelMap, {})
   assert.equal(resolved.includeUsage, true)
@@ -103,8 +123,13 @@ test('sectionSchema: lines carry each dialect production defaults (connection + 
     apiKey: '',
     contextWindow: DEFAULT_CONTEXT_WINDOW,
     maxTokens: DEFAULT_MAX_TOKENS,
-    thinkingBudgets: { ...DEFAULT_THINKING_BUDGETS },
-    defaultThinkingBudget: DEFAULT_THINKING_BUDGETS.xhigh,
+    thinkingBudgets: {
+      low: DEFAULT_THINKING_BUDGETS.low,
+      medium: DEFAULT_THINKING_BUDGETS.medium,
+      xhigh: DEFAULT_THINKING_BUDGETS.xhigh,
+    },
+    defaultThinkingBudget: DEFAULT_THINKING_BUDGETS.max,
+    thinkingLevelMap: {},
     summarize: { ...DEFAULT_TRIM_KNOBS },
   })
   assert.equal(resolved.lines.llamacpp.baseURL, DEFAULT_LLAMA_BASE_URL)
@@ -277,4 +302,60 @@ test('sectionSchema: the compaction wiring status defaults to unset', () => {
 test('validateSection: a hand-edited compaction status fails loud', () => {
   assert.throws(() => validateSection({ ...sectionSchema()({}), compaction: { presetGenerated: 'yes', defaultPreset: 'standard' } }), /presetGenerated must be a boolean/)
   assert.throws(() => validateSection({ ...sectionSchema()({}), compaction: { presetGenerated: true, defaultPreset: '' } }), /defaultPreset must be a non-empty string/)
+})
+
+test('sectionSchema: profiles default empty and each named profile fills its complete field set', () => {
+  assert.deepEqual(sectionSchema()({}).profiles, {})
+  const resolved = sectionSchema()({
+    profiles: { 'local-fast': { displayName: 'Fast Q', baseURL: 'http://fast/v1', model: 'wire-fast', effortField: 'top' } },
+  }).profiles['local-fast']
+  assert.equal(resolved.displayName, 'Fast Q')
+  assert.equal(resolved.baseURL, 'http://fast/v1')
+  assert.equal(resolved.model, 'wire-fast')
+  assert.equal(resolved.dialect, 'llamacpp')
+  assert.equal(resolved.effortField, 'top')
+  assert.equal(resolved.contextWindow, DEFAULT_CONTEXT_WINDOW)
+  assert.equal(resolved.maxTokens, DEFAULT_MAX_TOKENS)
+  assert.deepEqual(resolved.thinkingBudgets, DEFAULT_THINKING_BUDGETS)
+  assert.equal(resolved.effortControl, true)
+  assert.equal(resolved.defaultEffort, 'medium')
+  assert.deepEqual(resolved.thinkingLevelMap, {})
+  assert.deepEqual(resolved.summarize, DEFAULT_TRIM_KNOBS)
+  assert.equal(resolved.compactThresholdPct, undefined)
+  assert.equal(resolved.compactTriggerAuto, undefined)
+  assert.equal(resolved.compactTriggerTokens, undefined)
+})
+
+test('validateSection: each named profile is live and validates its own dialect, geometry, budget room and trigger', () => {
+  assert.throws(() => validateSection({ profiles: { p: { dialect: 'mistral' } } }), /profiles\.p\.dialect must be/)
+  assert.throws(() => validateSection({ profiles: { p: { contextWindow: 0 } } }), /profiles\.p\.contextWindow must be a positive integer/)
+  assert.throws(
+    () => validateSection({ profiles: { p: { maxTokens: 10000, thinkingBudgets: { low: 4096 }, defaultThinkingBudget: 4096 } } }),
+    /profiles\.p\.thinkingBudgets\["low"\]/,
+  )
+  assert.throws(() => validateSection({ profiles: { p: { compactThresholdPct: 40 } } }), /profiles\.p\.compactThresholdPct must be an integer 50\.\.99/)
+  assert.throws(() => validateSection({ profiles: { p: { compactTriggerTokens: -1 } } }), /compactTriggerTokens must be a non-negative integer/)
+  assert.throws(
+    () => validateSection({ profiles: { p: { contextWindow: 131072, maxTokens: 32768, compactTriggerTokens: 100000 } } }),
+    /compactTriggerTokens must not exceed 90112/,
+  )
+  assert.throws(
+    () => validateSection({ profiles: { p: { contextWindow: 40000, maxTokens: 39000, compactTriggerAuto: true } } }),
+    /leave no input room/,
+  )
+  assert.doesNotThrow(() => validateSection({
+    profiles: {
+      p: {
+        dialect: 'llamacpp',
+        contextWindow: 131072,
+        maxTokens: 32768,
+        thinkingBudgets: { low: 2048, medium: 4096, high: 8192, xhigh: 16384, max: 16384 },
+        defaultThinkingBudget: 16384,
+        compactThresholdPct: 70,
+        compactTriggerAuto: true,
+        compactTriggerTokens: 0,
+        summarize: { images: 'strip', keepTurns: 5, toolChars: 2000, capRatio: 0.75 },
+      },
+    },
+  }))
 })

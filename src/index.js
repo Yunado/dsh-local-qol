@@ -4,7 +4,7 @@
  *
  * This is an LLM adapter, not a tool: it registers a provider route with
  * `ctx.llm.registerAdapter()` and never touches `ctx.tools`. The companion
- * compaction backend lives in {@link dsh-qwen38-local-qol/backend} and is
+ * compaction backend lives in {@link dsh-local-qol/backend} and is
  * mounted by the qwen38 agent preset this bundle's patch declares.
  *
  * Configuration lives on the plugin row (the profile's plugin-config store
@@ -13,7 +13,7 @@
  * without remounting this fiber, and the adapter re-reads its resolved view
  * per request, so a saved change serves the next wire call without a restart.
  *
- * @module dsh-qwen38-local-qol
+ * @module dsh-local-qol
  */
 import { QwenLocalAdapter } from './adapter.js'
 import { resolveConfig } from './config.js'
@@ -29,7 +29,7 @@ export { resolveConfig, DEFAULT_BASE_URL, DEFAULT_MODEL, DEFAULT_PROVIDER } from
 export { Config } from './settings-section.js'
 
 /** Plugin name, as it appears in the harness plugin registry. */
-export const name = 'qwen38-local-qol'
+export const name = 'local-qol'
 
 /** Hard dependency: without the `llm` seam there is nothing to register on. */
 export const inject = ['llm']
@@ -86,8 +86,13 @@ export function apply(ctx, config = {}) {
   // `llm/adapters-updated`, refreshing every selector) only when it changed.
   const advertised = () => {
     const resolvedNow = resolveConfig(config)
+    const profileCatalog = Object.entries(resolvedNow.profiles ?? {}).map(([id, profile]) => [
+      id, profile.model, profile.displayName, profile.contextWindow, profile.maxTokens,
+      profile.thinkingBudgets, profile.defaultEffort,
+    ])
     return JSON.stringify([resolvedNow.provider, resolvedNow.model, resolvedNow.displayName,
-      resolvedNow.contextWindow, resolvedNow.maxTokens, resolvedNow.thinkingBudgets, resolvedNow.defaultEffort])
+      resolvedNow.contextWindow, resolvedNow.maxTokens, resolvedNow.thinkingBudgets,
+      resolvedNow.defaultEffort, profileCatalog])
   }
   let published = advertised()
   ctx.on('loader/volatile-update', () => {
@@ -114,7 +119,7 @@ export function apply(ctx, config = {}) {
       registration.replace(resolved.provider)
       published = next
     } catch (error) {
-      ctx.logger?.warn?.(`dsh-qwen38-local-qol: re-advertising the model catalog failed: ${error instanceof Error ? error.message : String(error)}`)
+      ctx.logger?.warn?.(`dsh-local-qol: re-advertising the model catalog failed: ${error instanceof Error ? error.message : String(error)}`)
     }
   })
   const registration = ctx.llm.registerAdapter(resolved.provider, adapter)

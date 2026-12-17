@@ -1,6 +1,7 @@
-# Bundle patch layer: mounts the qwen38 provider route on the profile root.
-# The compaction backend row rides the qwen38 agent preset declared by
-# presets/qwen38.patch.yml (the companion patch in this bundle's list),
+# Bundle patch layer: mounts the local provider route on the profile root (the
+# route id stays `qwen38`; older sessions and configs reference it).
+# The compaction backend row rides the local agent preset declared by
+# presets/local.patch.yml (the companion patch in this bundle's list),
 # because the per-session agent preset owns the isolated compaction group.
 #
 # The fresh-install config is deliberately a TWO-FIELD anchor, not a full
@@ -16,7 +17,11 @@
 # the plugin's own policy, so the duplication is gone.
 - insert:
     - id: qwen38
-      name: dsh-qwen38-local-qol
+      name: dsh-local-qol
       config:
         dialect: llamacpp
+        # New installs talk the standard OpenAI-compatible wire out of the box;
+        # older saved profiles without these keys keep their dialect's placement.
+        effortField: top
+        budgetField: reasoning_budget_tokens
         baseURL: http://localhost:8080/v1

@@ -1,10 +1,11 @@
 /**
- * Plugin configuration resolution: patch row first, then `DSH_QWEN38_*`
- * environment variables, then built-in defaults. The defaults aim low (128K
- * starter geometry any local server can host) and put the four lines on their
- * own default ports (ladder 8080 / 8081 / 8082 / 8083).
+ * Plugin configuration resolution: patch row first, then `DSH_LOCAL_QOL_*`
+ * environment variables (legacy `DSH_QWEN38_*` names still read), then
+ * built-in defaults. The defaults aim low (128K starter geometry any local
+ * server can host) and put the four dialects on their own default ports
+ * (ladder 8080 / 8081 / 8082 / 8083).
  *
- * @module dsh-qwen38-local-qol/config
+ * @module dsh-local-qol/config
  */
 
 import { isVolatile } from '@deepseek-ai/cosmokit'
@@ -30,48 +31,31 @@ export function plainConfig(value) {
 }
 
 /**
- * NInfer line default server address when nothing configures one: 8081, the
- * second slot of the fresh-install port ladder 8080 / 8081 / 8082 / 8083
- * (llama.cpp, NInfer, TabbyAPI, oMLX) so the four lines never collide out of
- * the box. A different port goes in the baseURL field or the
- * DSH_QWEN38_BASE_URL env.
+ * NInfer dialect default server address: 8081, the second slot of the
+ * fresh-install port ladder (llama.cpp 8080, NInfer 8081, TabbyAPI 8082, oMLX
+ * 8083). Override with `baseURL` or `DSH_LOCAL_QOL_BASE_URL`.
  */
 export const DEFAULT_BASE_URL = 'http://localhost:8081/v1'
 
-/**
- * NInfer line model id when nothing configures one: the neutral line name,
- * no quant suffix. A server with a real artifact alias (see GET /v1/models)
- * gets the model field or the DSH_QWEN38_MODEL env var instead.
- */
-export const DEFAULT_MODEL = 'qwen3.8-27b'
+/** NInfer dialect default model id: the neutral name, no quant suffix. */
+export const DEFAULT_MODEL = 'local-model'
 
-/**
- * llama.cpp line default server address when nothing configures one: the
- * standard llama-server port, first slot of the fresh-install port ladder.
- */
+/** llama.cpp dialect default server address: the standard llama-server port. */
 export const DEFAULT_LLAMA_BASE_URL = 'http://localhost:8080/v1'
 
-/**
- * llama.cpp line model id when nothing configures one: the same neutral line
- * name as the NInfer line (a server's `-m <file>` alias or `--alias` override
- * gets the model field or the DSH_QWEN38_MODEL env var instead).
- */
-export const DEFAULT_LLAMA_MODEL = 'qwen3.8-27b'
+/** llama.cpp dialect default model id: the neutral name. */
+export const DEFAULT_LLAMA_MODEL = 'local-model'
 
-/** The single provider route this plugin registers unless configured otherwise. */
+/** The single provider route id this plugin registers unless configured otherwise. Kept as `qwen38` so existing profiles, sessions and default-model rows keep resolving. */
 export const DEFAULT_PROVIDER = 'qwen38'
 
 /**
- * Server dialect of the local Qwen3.8 line. `ninfer` = NInfer serve (effort
- * travels as the top-level `reasoning_effort` body field); `llamacpp` =
- * llama-server with the froggeric v22.1 jinja template (effort travels as
- * `chat_template_kwargs.reasoning_effort`, hard budget as
- * `reasoning_budget_tokens`); `tabbyapi` = TabbyAPI (the ExLlamaV3 backend
- * server), which accepts the NInfer wire natively: top-level
- * `reasoning_effort`, `chat_template_kwargs` template variables, and
- * `reasoning_budget_tokens` are all first-class request fields; `omlx` =
- * oMLX (the Apple Silicon MLX server for local Qwen3.8), which accepts
- * top-level `reasoning_effort` and native `thinking_budget` per request.
+ * Server dialects: `llamacpp` = standard OpenAI-compatible llama-server family
+ * (effort defaults to `chat_template_kwargs.reasoning_effort`; budget
+ * `reasoning_budget_tokens`); `ninfer` = NInfer server (top-level fields);
+ * `tabbyapi` = TabbyAPI ExLlamaV3 server; `omlx` = Apple Silicon MLX server
+ * (native top-level `thinking_budget`). Explicit `effortField` / `budgetField`
+ * override the placement, so the same adapter serves any compatible stack.
  */
 export const DIALECT_NINFER = 'ninfer'
 export const DIALECT_LLAMACPP = 'llamacpp'
@@ -84,45 +68,39 @@ export const DIALECT_OMLX = 'omlx'
  */
 export const DIALECTS = Object.freeze([DIALECT_LLAMACPP, DIALECT_NINFER, DIALECT_TABBYAPI, DIALECT_OMLX])
 
-/** Shared context window of the fresh-install defaults (128K; a context most
- *  local servers can actually host. The tab's numbers must never exceed the
- *  server's real context, so defaults aim low and users raise them per line. */
+/** Shared context window of the fresh-install defaults (128K). A server's real
+ *  context is an operator fact; defaults aim low and users raise them. */
 export const DEFAULT_CONTEXT_WINDOW = 131072
 
-/**
- * Output cap for the fresh-install defaults: a quarter of the window leaves
- * the trigger's wall guard (a quarter of the cap) plus the thinking budgets'
- * room comfortably inside the message budget, so the whole slider band lands.
- */
-export const DEFAULT_MAX_TOKENS = 16384
+/** Output cap for the fresh-install defaults; leaves room for the top thinking
+ *  budget plus the 8192-token visible-answer reserve. */
+export const DEFAULT_MAX_TOKENS = 32768
 
-/**
- * TabbyAPI line defaults: the ExLlamaV3 server for Qwen3.8-Flash-Next EXL3.
- * The fresh-install pair matches the shared low defaults; ExLlamaV3 users
- * commonly raise both (its cache sizing then has to match in the server too).
- */
+/** TabbyAPI dialect defaults (port 8082). */
 export const DEFAULT_TABBYAPI_BASE_URL = 'http://localhost:8082/v1'
-export const DEFAULT_TABBYAPI_MODEL = 'Qwen3.8-Flash-Next-4.05bpw'
+export const DEFAULT_TABBYAPI_MODEL = 'local-model'
 export const DEFAULT_TABBYAPI_CONTEXT_WINDOW = 131072
-export const DEFAULT_TABBYAPI_MAX_TOKENS = 16384
+export const DEFAULT_TABBYAPI_MAX_TOKENS = 32768
 
-/**
- * oMLX line defaults: the Apple Silicon MLX server for Qwen3.8-27B (port
- * 8083, last slot of the fresh-install ladder). oMLX ships at a 32K context
- * out of the box, so the admin panel's Global Settings (Max Context Window /
- * Max Tokens, hot) must raise both to meet the tab's declared numbers.
- */
+/** oMLX dialect defaults (port 8083; raise the server's own settings to match). */
 export const DEFAULT_OMLX_BASE_URL = 'http://localhost:8083/v1'
-export const DEFAULT_OMLX_MODEL = 'Qwen3.8-27B-MLX-8bit'
+export const DEFAULT_OMLX_MODEL = 'local-model'
 export const DEFAULT_OMLX_CONTEXT_WINDOW = 131072
-export const DEFAULT_OMLX_MAX_TOKENS = 16384
+export const DEFAULT_OMLX_MAX_TOKENS = 32768
 
 /** Per-effort hard thinking budgets of the fresh-install defaults (small and
  *  consistent across all lines; each stays well under the default output cap). */
+export const STANDARD_EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max'])
+
+/** Per-effort hard thinking budgets of the fresh-install defaults (small and
+ *  consistent across all lines; each stays under the default output cap even
+ *  with the 8192-token answer reserve). */
 export const DEFAULT_THINKING_BUDGETS = Object.freeze({
   low: 2048,
   medium: 4096,
-  xhigh: 8192,
+  high: 8192,
+  xhigh: 16384,
+  max: 16384,
 })
 
 /**
@@ -168,12 +146,25 @@ function intSetting(value, envValue, fallback) {
  * @returns a new map with only the valid entries, or the fallback when nothing valid remains.
  */
 function budgetMap(value, fallback) {
-  if (value === undefined || value === null || typeof value !== 'object') return { ...fallback }
-  const out = {}
+  const out = { ...fallback }
+  if (value === undefined || value === null || typeof value !== 'object') return out
+  const raw = {}
   for (const [effort, budget] of Object.entries(value)) {
-    if (typeof budget === 'number' && Number.isInteger(budget) && budget > 0) out[effort] = budget
+    if (typeof budget === 'number' && Number.isInteger(budget) && budget > 0) raw[effort] = budget
   }
-  return Object.keys(out).length > 0 ? out : { ...fallback }
+  // Legacy migration: pre-v0.4 profiles carry low/medium/xhigh where xhigh was
+  // the TOP tier. The standardized ladder adds high and max around xhigh, so a
+  // top-only xhigh expands upward: high and max inherit its budget when their
+  // own keys are absent. xhigh itself keeps its stored value (new intermediate).
+  const legacyTop = raw.xhigh !== undefined && raw.max === undefined
+  if (raw.low !== undefined) out.low = raw.low
+  if (raw.medium !== undefined) out.medium = raw.medium
+  if (raw.high !== undefined) out.high = raw.high
+  else if (legacyTop) out.high = raw.xhigh
+  if (raw.xhigh !== undefined) out.xhigh = raw.xhigh
+  if (raw.max !== undefined) out.max = raw.max
+  else if (legacyTop) out.max = raw.xhigh
+  return out
 }
 
 /**
@@ -188,6 +179,8 @@ export function resolveConfig(config = {}, env = process.env) {
   // 0.2.0 hosts hand the plugin volatile leaf refs; normalize once for every
   // downstream read (tests pass plain objects, which pass through untouched).
   config = plainConfig(config)
+  // Env reads prefer DSH_LOCAL_QOL_*; the legacy DSH_QWEN38_* names stay readable.
+  const envRead = (name) => env['DSH_LOCAL_QOL_' + name] ?? env['DSH_QWEN38_' + name]
   // Line-selector form (the profile-config store): a non-empty `line` names
   // one per-dialect block and its knobs become the active ones (dialect forced
   // to the block), so switching lines in the settings form is a single field
@@ -196,13 +189,34 @@ export function resolveConfig(config = {}, env = process.env) {
   if (typeof config.line === 'string' && config.line.trim() !== '') {
     const block = config.lines?.[config.line.trim()]
     if (block !== undefined && block !== null && typeof block === 'object') {
+      const topMap = config.thinkingLevelMap
       config = { ...config, ...block, dialect: config.line.trim() }
+      // A line's own effort map wins when it carries entries; an empty (or
+      // absent) per-line map keeps the legacy top-level map authoritative.
+      const blockMap = config.thinkingLevelMap
+      if (blockMap === undefined || blockMap === null || Object.keys(blockMap).length === 0) config.thinkingLevelMap = topMap
     }
   }
-  const dialect = setting(config.dialect, env.DSH_QWEN38_DIALECT, DIALECT_LLAMACPP)
+  const dialect = setting(config.dialect, envRead('DIALECT'), DIALECT_LLAMACPP)
   if (DIALECTS.includes(dialect) === false) {
-    throw new Error(`dsh-qwen38-local-qol: dialect must be one of ${DIALECTS.map((d) => `"${d}"`).join(', ')}, got "${dialect}"`)
+    throw new Error(`dsh-local-qol: dialect must be one of ${DIALECTS.map((d) => `"${d}"`).join(', ')}, got "${dialect}"`)
   }
+  // Field routing: generic OpenAI-compatible servers differ only in WHICH
+  // request field carries the effort / budget. These replace the dialect as
+  // the knob the UI edits; a config without them falls back to the dialect's
+  // historical placement (byte-compatible with older saved profiles).
+  const EFFORT_FIELDS = ['top', 'kwargs', 'both']
+  const BUDGET_FIELDS = ['reasoning_budget_tokens', 'thinking_budget', 'none']
+  const explicitEffortField = setting(config.effortField, envRead('EFFORT_FIELD'), undefined)
+  if (explicitEffortField !== undefined && !EFFORT_FIELDS.includes(explicitEffortField)) {
+    throw new Error(`dsh-local-qol: effortField must be one of ${EFFORT_FIELDS.map((d) => `"${d}"`).join(', ')}, got "${explicitEffortField}"`)
+  }
+  const explicitBudgetField = setting(config.budgetField, envRead('BUDGET_FIELD'), undefined)
+  if (explicitBudgetField !== undefined && !BUDGET_FIELDS.includes(explicitBudgetField)) {
+    throw new Error(`dsh-local-qol: budgetField must be one of ${BUDGET_FIELDS.map((d) => `"${d}"`).join(', ')}, got "${explicitBudgetField}"`)
+  }
+  const effortField = explicitEffortField ?? (dialect === DIALECT_LLAMACPP ? 'kwargs' : 'top')
+  const budgetField = explicitBudgetField ?? (dialect === DIALECT_OMLX ? 'thinking_budget' : 'reasoning_budget_tokens')
   // The window defaults follow the dialect: each server line has its own
   // context capacity (the 224K lines vs the 256K ExLlamaV3 line vs the 64K oMLX line),
   // and the output cap keeps the line's narrow-band floor arithmetic.
@@ -212,30 +226,40 @@ export function resolveConfig(config = {}, env = process.env) {
     ? config.provider.map((route) => String(route).trim()).filter((route) => route !== '')
     : [DEFAULT_PROVIDER]
 
-  const contextWindow = intSetting(config.contextWindow, env.DSH_QWEN38_CONTEXT_WINDOW, contextWindowDefault)
-  const maxTokens = intSetting(config.maxTokens, env.DSH_QWEN38_MAX_TOKENS, maxTokensDefault)
+  const contextWindow = intSetting(config.contextWindow, envRead('CONTEXT_WINDOW'), contextWindowDefault)
+  const maxTokens = intSetting(config.maxTokens, envRead('MAX_TOKENS'), maxTokensDefault)
   const thinkingBudgets = budgetMap(config.thinkingBudgets, DEFAULT_THINKING_BUDGETS)
-  const defaultEffort = setting(config.defaultEffort, env.DSH_QWEN38_DEFAULT_EFFORT, 'medium')
+  const rawDefaultEffort = setting(config.defaultEffort, envRead('DEFAULT_EFFORT'), 'medium')
+  // The exposed ladder is off/low/medium/high/max: the old six-tier top word
+  // xhigh rides as an alias of max (legacy config/env still resolves safely).
+  const defaultEffort = rawDefaultEffort === 'xhigh' ? 'max' : rawDefaultEffort
   if (defaultEffort !== 'off' && thinkingBudgets[defaultEffort] === undefined) {
-    throw new Error(`dsh-qwen38-local-qol: defaultEffort "${defaultEffort}" is not a declared effort ("off" + thinkingBudgets keys)`)
+    throw new Error(`dsh-local-qol: defaultEffort "${defaultEffort}" is not a declared effort ("off" + thinkingBudgets keys)`)
   }
 
-  return {
+  const resolved = {
     // The base-url default follows the dialect: every line owns its slot in
     // the fresh-install port ladder (llama.cpp 8080, NInfer 8081, TabbyAPI
     // 8082, oMLX 8083), so no two lines collide on one port out of the box.
-    baseURL: setting(config.baseURL, env.DSH_QWEN38_BASE_URL, dialect === DIALECT_TABBYAPI ? DEFAULT_TABBYAPI_BASE_URL : dialect === DIALECT_OMLX ? DEFAULT_OMLX_BASE_URL : dialect === DIALECT_NINFER ? DEFAULT_BASE_URL : DEFAULT_LLAMA_BASE_URL),
+    baseURL: setting(config.baseURL, envRead('BASE_URL'), dialect === DIALECT_TABBYAPI ? DEFAULT_TABBYAPI_BASE_URL : dialect === DIALECT_OMLX ? DEFAULT_OMLX_BASE_URL : dialect === DIALECT_NINFER ? DEFAULT_BASE_URL : DEFAULT_LLAMA_BASE_URL),
     // The model default follows the dialect (the 224K lines share the neutral
     // line name; the ExLlamaV3 and oMLX lines name their local artifacts).
-    model: setting(config.model, env.DSH_QWEN38_MODEL, dialect === DIALECT_TABBYAPI ? DEFAULT_TABBYAPI_MODEL : dialect === DIALECT_OMLX ? DEFAULT_OMLX_MODEL : dialect === DIALECT_NINFER ? DEFAULT_MODEL : DEFAULT_LLAMA_MODEL),
+    model: setting(config.model, envRead('MODEL'), dialect === DIALECT_TABBYAPI ? DEFAULT_TABBYAPI_MODEL : dialect === DIALECT_OMLX ? DEFAULT_OMLX_MODEL : dialect === DIALECT_NINFER ? DEFAULT_MODEL : DEFAULT_LLAMA_MODEL),
     /**
      * Human-readable selector name for the model entry. The wire model id is
      * an artifact alias (e.g. the server's quantized file name); the display
      * name is what the GUI selector shows. Unset falls back to the model id.
      */
-    displayName: setting(config.displayName, env.DSH_QWEN38_DISPLAY_NAME, undefined),
-    apiKey: setting(config.apiKey, env.DSH_QWEN38_API_KEY || env.OMLX_API_KEY, undefined),
+    displayName: setting(config.displayName, envRead('DISPLAY_NAME'), undefined),
+    apiKey: setting(config.apiKey, envRead('API_KEY') || env.OMLX_API_KEY, undefined),
     dialect,
+    effortField,
+    budgetField,
+    // Switch for the per-tier reasoning budget cap. False omits only the cap:
+    // a normal request still sends the selected effort name and keeps thinking
+    // enabled, bounded only by the output cap. Auxiliary calls still force
+    // thinking off for compaction/title work.
+    effortControl: config.effortControl !== false,
     contextWindow,
     maxTokens,
     thinkingBudgets,
@@ -245,9 +269,16 @@ export function resolveConfig(config = {}, env = process.env) {
      * "Default" row (which is redundant with `off` on this line).
      */
     defaultEffort,
-    thinkingLevelMap: config.thinkingLevelMap && typeof config.thinkingLevelMap === 'object'
-      ? Object.fromEntries(Object.entries(config.thinkingLevelMap).filter((entry) => typeof entry[1] === 'string'))
-      : {},
+    thinkingLevelMap: (() => {
+      const raw = config.thinkingLevelMap && typeof config.thinkingLevelMap === 'object'
+        ? Object.fromEntries(Object.entries(config.thinkingLevelMap).filter((entry) => typeof entry[1] === 'string' && entry[1].trim() !== ''))
+        : {}
+      // Legacy top-only maps (low/medium/xhigh) copy their top-tier xhigh alias
+      // onto the new max slot; high stays unset and passes `high` through,
+      // which DeepSeek/Qwen4 accept natively and Qwen3.8 maps server-side.
+      if (raw.max === undefined && raw.xhigh !== undefined) raw.max = raw.xhigh
+      return raw
+    })(),
     /**
      * Ask the server to report usage in the final stream frame. On by default
      * for both dialects: the context-pressure projection (the session's
@@ -261,4 +292,29 @@ export function resolveConfig(config = {}, env = process.env) {
       : true,
     provider: provider.length > 0 ? provider : [DEFAULT_PROVIDER],
   }
+  // Named local-server profiles. The default profile is always the legacy
+  // top-level server above so existing sessions keep their model id. Each
+  // custom block resolves exactly like a top-level server; the object key is
+  // its stable routing id and `id` is repeated for the adapter's lookup.
+  const profiles = {}
+  if (config.profiles !== null && typeof config.profiles === 'object' && !Array.isArray(config.profiles)) {
+    for (const [id, raw] of Object.entries(config.profiles)) {
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue
+      const single = resolveSingleProfile(raw, env)
+      profiles[id] = { ...single, id }
+    }
+  }
+  return { ...resolved, profiles }
+}
+
+/**
+ * Resolve one custom profile block without letting it inherit the top-level
+ * legacy line-selector structure or recursively re-enter profile resolution.
+ * @param raw - one profile object from `config.profiles`.
+ * @param env - environment fallback map.
+ * @returns the resolved profile config (the caller adds its routing id).
+ */
+function resolveSingleProfile(raw, env) {
+  const { profiles: _profiles, line: _line, lines: _lines, ...rest } = raw
+  return resolveConfig(rest, env)
 }

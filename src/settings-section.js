@@ -18,7 +18,7 @@
  * every server line's knobs side by side under `lines.<dialect>`; setting
  * `line` to a dialect makes that block the active one in one edit.
  *
- * @module dsh-qwen38-local-qol/settings-section
+ * @module dsh-local-qol/settings-section
  */
 import Schema from '@deepseek-ai/schemastery'
 import {
@@ -42,9 +42,10 @@ import {
   DEFAULT_THINKING_BUDGETS,
 } from './config.js'
 import { DEFAULT_TRIM_KNOBS } from './prepare.js'
+import { autoCompactTriggerTokens, wallGuardTokens } from './trigger.js'
 
 /** The settings namespace this plugin owned pre-0.2.0 (kept for status text and tests). */
-export const NS = 'qwen38-local-qol'
+export const NS = 'local-qol'
 
 /**
  * The answer's room the output-cap guard always keeps free: a thinking
@@ -116,7 +117,8 @@ function lineSchema(baseURL, model, contextWindow, maxTokens, budgets, mark) {
       medium: mark(Schema.number()).default(budgets.medium),
       xhigh: mark(Schema.number()).default(budgets.xhigh),
     }),
-    defaultThinkingBudget: mark(Schema.number()).default(DEFAULT_THINKING_BUDGETS.xhigh),
+    defaultThinkingBudget: mark(Schema.number()).default(DEFAULT_THINKING_BUDGETS.max),
+    thinkingLevelMap: mark(Schema.dict(Schema.string())).default({}),
     summarize: Schema.object({
       images: mark(Schema.string()).default(DEFAULT_TRIM_KNOBS.images),
       keepTurns: mark(Schema.number()).default(DEFAULT_TRIM_KNOBS.keepTurns),
@@ -129,6 +131,49 @@ function lineSchema(baseURL, model, contextWindow, maxTokens, budgets, mark) {
     // every line until the user moves a slider there and parks a per-line
     // number. The settings tab writes the active line's percent on every save.
     compactThresholdPct: mark(Schema.number()),
+    compactTriggerAuto: mark(Schema.boolean()),
+    compactTriggerTokens: mark(Schema.number()),
+  })
+}
+
+/**
+ * Complete server-profile fields: the same local-server knobs as the legacy
+ * top-level form, with stable defaults so a newly added profile parses whole.
+ * The profile map itself is volatile as one value; its entries are ordinary
+ * objects (settings mutate/unset work on the map key).
+ */
+function profileForm() {
+  return Schema.object({
+    displayName: Schema.string().default(''),
+    baseURL: Schema.string().default(DEFAULT_LLAMA_BASE_URL),
+    model: Schema.string().default(DEFAULT_LLAMA_MODEL),
+    apiKey: Schema.string().default(''),
+    dialect: Schema.string().default(DIALECT_LLAMACPP),
+    effortField: Schema.string().default(''),
+    budgetField: Schema.string().default(''),
+    contextWindow: Schema.number().default(DEFAULT_CONTEXT_WINDOW),
+    maxTokens: Schema.number().default(DEFAULT_MAX_TOKENS),
+    thinkingBudgets: Schema.object({
+      low: Schema.number().default(DEFAULT_THINKING_BUDGETS.low),
+      medium: Schema.number().default(DEFAULT_THINKING_BUDGETS.medium),
+      high: Schema.number().default(DEFAULT_THINKING_BUDGETS.high),
+      xhigh: Schema.number().default(DEFAULT_THINKING_BUDGETS.xhigh),
+      max: Schema.number().default(DEFAULT_THINKING_BUDGETS.max),
+    }),
+    defaultThinkingBudget: Schema.number().default(DEFAULT_THINKING_BUDGETS.max),
+    defaultEffort: Schema.string().default('medium'),
+    effortControl: Schema.boolean().default(true),
+    thinkingLevelMap: Schema.dict(Schema.string()).default({}),
+    includeUsage: Schema.boolean().default(true),
+    summarize: Schema.object({
+      images: Schema.string().default(DEFAULT_TRIM_KNOBS.images),
+      keepTurns: Schema.number().default(DEFAULT_TRIM_KNOBS.keepTurns),
+      toolChars: Schema.number().default(DEFAULT_TRIM_KNOBS.toolChars),
+      capRatio: Schema.number().default(DEFAULT_TRIM_KNOBS.capRatio),
+    }),
+    compactThresholdPct: Schema.number(),
+    compactTriggerAuto: Schema.boolean(),
+    compactTriggerTokens: Schema.number(),
   })
 }
 
@@ -143,6 +188,10 @@ function buildSchema(mark) {
     // authoritative; a dialect name activates that `lines` block wholesale).
     line: mark(Schema.string()).default(''),
     dialect: mark(Schema.string()).default(DIALECT_LLAMACPP),
+    // Generic OpenAI-compatible wire routing: where the effort name and the
+    // thinking-budget number ride. Empty = derive from the legacy dialect.
+    effortField: mark(Schema.string()).default(''),
+    budgetField: mark(Schema.string()).default(''),
     baseURL: mark(Schema.string()).default(DEFAULT_LLAMA_BASE_URL),
     model: mark(Schema.string()).default(DEFAULT_LLAMA_MODEL),
     displayName: mark(Schema.string()).default(''),
@@ -153,15 +202,24 @@ function buildSchema(mark) {
       omlx: lineSchema(DEFAULT_OMLX_BASE_URL, DEFAULT_OMLX_MODEL, DEFAULT_OMLX_CONTEXT_WINDOW, DEFAULT_OMLX_MAX_TOKENS, DEFAULT_THINKING_BUDGETS, mark),
     }),
     apiKey: mark(Schema.string()).default(''),
+    // Named custom profiles, keyed by their stable model-routing id. The
+    // default profile remains the legacy top-level form above, so existing
+    // sessions continue to bind to their original model id.
+    profiles: mark(Schema.dict(profileForm())).default({}),
     contextWindow: mark(Schema.number()).default(DEFAULT_CONTEXT_WINDOW),
     maxTokens: mark(Schema.number()).default(DEFAULT_MAX_TOKENS),
     thinkingBudgets: Schema.object({
       low: mark(Schema.number()).default(DEFAULT_THINKING_BUDGETS.low),
       medium: mark(Schema.number()).default(DEFAULT_THINKING_BUDGETS.medium),
-      xhigh: mark(Schema.number()).default(DEFAULT_THINKING_BUDGETS.xhigh),
+      // No schema defaults for the new upper tiers: absence is meaningful for
+      // migrating pre-v0.4 top-only xhigh profiles (budgetMap expands upward).
+      high: mark(Schema.number()),
+      xhigh: mark(Schema.number()),
+      max: mark(Schema.number()),
     }),
-    defaultThinkingBudget: mark(Schema.number()).default(DEFAULT_THINKING_BUDGETS.xhigh),
+    defaultThinkingBudget: mark(Schema.number()).default(DEFAULT_THINKING_BUDGETS.max),
     defaultEffort: mark(Schema.string()).default('medium'),
+    effortControl: mark(Schema.boolean()).default(true),
     thinkingLevelMap: mark(Schema.dict(Schema.string())).default({}),
     includeUsage: mark(Schema.boolean()).default(true),
     summarize: Schema.object({
@@ -180,7 +238,9 @@ function buildSchema(mark) {
     // output reservation to cap the effective point (the engine takes
     // `min(window x ratio, window - output)`). A line without a per-line value
     // already carries this top-level number (single-global-pct profiles).
-    compactThresholdPct: mark(Schema.number()).default(80),
+    compactThresholdPct: mark(Schema.number()),
+    compactTriggerAuto: mark(Schema.boolean()),
+    compactTriggerTokens: mark(Schema.number()),
     // The compaction wiring status rode the pre-0.2.0 section base (the tab
     // rendered it); the 0.2.0 Config does not carry status fields - the
     // preset is statically declared by the bundle patch.
@@ -215,19 +275,27 @@ export function validateSection(value) {
   // parse fills every schema default, so in the 0.2.0 store path everything
   // present is still checked; bare unit-test configs stay silent on absence).
   if (value.dialect !== undefined && DIALECTS.includes(value.dialect) === false) {
-    throw new Error(`dsh-qwen38-local-qol: dialect must be one of ${DIALECTS.map((d) => `"${d}"`).join(', ')}, got "${value.dialect}"`)
+    throw new Error(`dsh-local-qol: dialect must be one of ${DIALECTS.map((d) => `"${d}"`).join(', ')}, got "${value.dialect}"`)
+  }
+  const EFFORT_FIELDS = ['top', 'kwargs', 'both']
+  const BUDGET_FIELDS = ['reasoning_budget_tokens', 'thinking_budget', 'none']
+  if (typeof value.effortField === 'string' && value.effortField !== '' && !EFFORT_FIELDS.includes(value.effortField)) {
+    throw new Error(`dsh-local-qol: effortField must be one of ${EFFORT_FIELDS.map((d) => `"${d}"`).join(', ')}, got "${value.effortField}"`)
+  }
+  if (typeof value.budgetField === 'string' && value.budgetField !== '' && !BUDGET_FIELDS.includes(value.budgetField)) {
+    throw new Error(`dsh-local-qol: budgetField must be one of ${BUDGET_FIELDS.map((d) => `"${d}"`).join(', ')}, got "${value.budgetField}"`)
   }
   if (typeof value.line === 'string' && value.line.trim() !== '' && !DIALECTS.includes(value.line.trim())) {
-    throw new Error(`dsh-qwen38-local-qol: line must be empty or one of ${DIALECTS.map((d) => `"${d}"`).join(', ')}, got "${value.line}"`)
+    throw new Error(`dsh-local-qol: line must be empty or one of ${DIALECTS.map((d) => `"${d}"`).join(', ')}, got "${value.line}"`)
   }
   const budgets = value.thinkingBudgets ?? {}
   for (const [effort, budgetTokens] of Object.entries(budgets)) {
     if (!Number.isInteger(budgetTokens) || budgetTokens <= 0) {
-      throw new Error(`dsh-qwen38-local-qol: thinkingBudgets["${effort}"] must be a positive integer, got ${String(budgetTokens)}`)
+      throw new Error(`dsh-local-qol: thinkingBudgets["${effort}"] must be a positive integer, got ${String(budgetTokens)}`)
     }
   }
   if (value.defaultThinkingBudget !== undefined && (!Number.isInteger(value.defaultThinkingBudget) || value.defaultThinkingBudget <= 0)) {
-    throw new Error(`dsh-qwen38-local-qol: defaultThinkingBudget must be a positive integer, got ${String(value.defaultThinkingBudget)}`)
+    throw new Error(`dsh-local-qol: defaultThinkingBudget must be a positive integer, got ${String(value.defaultThinkingBudget)}`)
   }
   // Preset-style cross check: thinking and answers share the line's output
   // cap, so every effort budget (and the default) must keep the answer's room
@@ -242,14 +310,47 @@ export function validateSection(value) {
     if (!Number.isInteger(cap) || cap <= 0) return
     for (const [effort, budgetTokens] of Object.entries(budgetMap)) {
       if (Number.isInteger(budgetTokens) && budgetTokens + TEXT_RESERVE_TOKENS > cap) {
-        throw new Error(`dsh-qwen38-local-qol: ${where}thinkingBudgets["${effort}"] (${String(budgetTokens)}) leaves under ${TEXT_RESERVE_TOKENS} tokens of the output cap ${String(cap)} for the answer (thinking and answers share the cap): raise the cap or lower the budget`)
+        throw new Error(`dsh-local-qol: ${where}thinkingBudgets["${effort}"] (${String(budgetTokens)}) leaves under ${TEXT_RESERVE_TOKENS} tokens of the output cap ${String(cap)} for the answer (thinking and answers share the cap): raise the cap or lower the budget`)
       }
     }
     if (Number.isInteger(defaultBudget) && defaultBudget + TEXT_RESERVE_TOKENS > cap) {
-      throw new Error(`dsh-qwen38-local-qol: ${where}defaultThinkingBudget (${String(defaultBudget)}) leaves under ${TEXT_RESERVE_TOKENS} tokens of the output cap ${String(cap)} for the answer: raise the cap or lower the budget`)
+      throw new Error(`dsh-local-qol: ${where}defaultThinkingBudget (${String(defaultBudget)}) leaves under ${TEXT_RESERVE_TOKENS} tokens of the output cap ${String(cap)} for the answer: raise the cap or lower the budget`)
     }
   }
-  checkBudgetsFitCap(value.maxTokens, budgets, value.defaultThinkingBudget, '')
+  // Thinking budgets only ride a normal request when the budget cap is on
+  // (`effortControl !== false`) and the budget field is not disabled
+  // (`budgetField !== 'none'`). This matches the settings tab's save gate:
+  // dormant budgets may stay larger than the cap without blocking a save.
+  const budgetsActive = value.effortControl !== false && value.budgetField !== 'none'
+  if (budgetsActive) checkBudgetsFitCap(value.maxTokens, budgets, value.defaultThinkingBudget, '')
+  const checkTriggerChoice = (source, where) => {
+    if (source.compactTriggerAuto !== undefined && typeof source.compactTriggerAuto !== 'boolean') {
+      throw new Error(`dsh-local-qol: ${where}compactTriggerAuto must be a boolean, got ${String(source.compactTriggerAuto)}`)
+    }
+    if (source.compactTriggerTokens !== undefined
+      && (!Number.isInteger(source.compactTriggerTokens) || source.compactTriggerTokens < 0)) {
+      throw new Error(`dsh-local-qol: ${where}compactTriggerTokens must be a non-negative integer, got ${String(source.compactTriggerTokens)}`)
+    }
+    const W = source.contextWindow
+    const O = source.maxTokens
+    if (!Number.isInteger(W) || W <= 0 || !Number.isInteger(O) || O <= 0 || W <= O) return
+    const guard = wallGuardTokens(W, O)
+    const safeMax = W - O - guard
+    if (source.compactTriggerAuto === true) {
+      const auto = autoCompactTriggerTokens(W, O)
+      if (safeMax <= 0 || auto.triggerTokens <= 0) {
+        throw new Error(`dsh-local-qol: ${where}output cap ${String(O)} and guard ${String(guard)} leave no input room in the ${String(W)}-token window for an automatic compaction trigger`)
+      }
+    }
+    if (Number.isInteger(source.compactTriggerTokens) && source.compactTriggerTokens > 0) {
+      if (safeMax <= 0) {
+        throw new Error(`dsh-local-qol: ${where}output cap ${String(O)} and guard ${String(guard)} leave no input room in the ${String(W)}-token window`)
+      }
+      if (source.compactTriggerTokens > safeMax) {
+        throw new Error(`dsh-local-qol: ${where}compactTriggerTokens must not exceed ${String(safeMax)} for this window and output cap, got ${String(source.compactTriggerTokens)}`)
+      }
+    }
+  }
   // The per-line memory carries the same window numbers; validate each line
   // so a hand-edited document cannot park a malformed number, and the answer-
   // room cross check on top for the active line only.
@@ -258,58 +359,114 @@ export function validateSection(value) {
     for (const knob of ['contextWindow', 'maxTokens']) {
       const raw = line[knob]
       if (raw !== undefined && (!Number.isInteger(raw) || raw <= 0)) {
-        throw new Error(`dsh-qwen38-local-qol: lines.${lineName}.${knob} must be a positive integer, got ${String(raw)}`)
+        throw new Error(`dsh-local-qol: lines.${lineName}.${knob} must be a positive integer, got ${String(raw)}`)
       }
     }
     for (const [effort, budgetTokens] of Object.entries(line.thinkingBudgets ?? {})) {
       if (!Number.isInteger(budgetTokens) || budgetTokens <= 0) {
-        throw new Error(`dsh-qwen38-local-qol: lines.${lineName}.thinkingBudgets["${effort}"] must be a positive integer, got ${String(budgetTokens)}`)
+        throw new Error(`dsh-local-qol: lines.${lineName}.thinkingBudgets["${effort}"] must be a positive integer, got ${String(budgetTokens)}`)
       }
     }
     const lineDefaultBudget = line.defaultThinkingBudget
     if (lineDefaultBudget !== undefined && (!Number.isInteger(lineDefaultBudget) || lineDefaultBudget <= 0)) {
-      throw new Error(`dsh-qwen38-local-qol: lines.${lineName}.defaultThinkingBudget must be a positive integer, got ${String(lineDefaultBudget)}`)
+      throw new Error(`dsh-local-qol: lines.${lineName}.defaultThinkingBudget must be a positive integer, got ${String(lineDefaultBudget)}`)
     }
     if (line.compactThresholdPct !== undefined
       && (!Number.isInteger(line.compactThresholdPct)
         || line.compactThresholdPct < 50 || line.compactThresholdPct > 99)) {
-      throw new Error(`dsh-qwen38-local-qol: lines.${lineName}.compactThresholdPct must be an integer 50..99, got ${String(line.compactThresholdPct)}`)
+      throw new Error(`dsh-local-qol: lines.${lineName}.compactThresholdPct must be an integer 50..99, got ${String(line.compactThresholdPct)}`)
     }
-    if (lineName === activeDialect) {
+    if (lineName === activeDialect && budgetsActive) {
       checkBudgetsFitCap(line.maxTokens, line.thinkingBudgets ?? {}, lineDefaultBudget, `lines.${lineName}.`)
     }
     const lineImages = line.summarize?.images
     if (lineImages !== undefined && lineImages !== 'strip' && lineImages !== 'keep') {
-      throw new Error(`dsh-qwen38-local-qol: lines.${lineName}.summarize.images must be "strip" or "keep", got "${lineImages}"`)
+      throw new Error(`dsh-local-qol: lines.${lineName}.summarize.images must be "strip" or "keep", got "${lineImages}"`)
     }
     for (const knob of ['keepTurns', 'toolChars']) {
       const raw = line.summarize?.[knob]
       if (raw !== undefined && (!Number.isInteger(raw) || raw < 0)) {
-        throw new Error(`dsh-qwen38-local-qol: lines.${lineName}.summarize.${knob} must be a non-negative integer, got ${String(raw)}`)
+        throw new Error(`dsh-local-qol: lines.${lineName}.summarize.${knob} must be a non-negative integer, got ${String(raw)}`)
       }
     }
     const lineCapRatio = line.summarize?.capRatio
     if (lineCapRatio !== undefined && (!Number.isFinite(lineCapRatio) || lineCapRatio < 0.1 || lineCapRatio > 2)) {
-      throw new Error(`dsh-qwen38-local-qol: lines.${lineName}.summarize.capRatio must be a number in 0.1..2, got ${String(lineCapRatio)}`)
+      throw new Error(`dsh-local-qol: lines.${lineName}.summarize.capRatio must be a number in 0.1..2, got ${String(lineCapRatio)}`)
+    }
+  }
+  // Named custom profiles are independently selectable models, so every one is
+  // live: validate its dialect/routing, positive geometry, budget-at-cap room,
+  // trim knobs and trigger percent (not just the legacy active line).
+  for (const [profileId, profile] of Object.entries(value.profiles ?? {})) {
+    if (profile === undefined || profile === null || typeof profile !== 'object') continue
+    const where = `profiles.${profileId}.`
+    if (profile.dialect !== undefined && DIALECTS.includes(profile.dialect) === false) {
+      throw new Error(`dsh-local-qol: ${where}dialect must be one of ${DIALECTS.map((d) => `"${d}"`).join(', ')}, got "${profile.dialect}"`)
+    }
+    if (typeof profile.effortField === 'string' && profile.effortField !== '' && !EFFORT_FIELDS.includes(profile.effortField)) {
+      throw new Error(`dsh-local-qol: ${where}effortField must be one of ${EFFORT_FIELDS.map((d) => `"${d}"`).join(', ')}, got "${profile.effortField}"`)
+    }
+    if (typeof profile.budgetField === 'string' && profile.budgetField !== '' && !BUDGET_FIELDS.includes(profile.budgetField)) {
+      throw new Error(`dsh-local-qol: ${where}budgetField must be one of ${BUDGET_FIELDS.map((d) => `"${d}"`).join(', ')}, got "${profile.budgetField}"`)
+    }
+    for (const knob of ['contextWindow', 'maxTokens']) {
+      const raw = profile[knob]
+      if (raw !== undefined && (!Number.isInteger(raw) || raw <= 0)) {
+        throw new Error(`dsh-local-qol: ${where}${knob} must be a positive integer, got ${String(raw)}`)
+      }
+    }
+    for (const [effort, budgetTokens] of Object.entries(profile.thinkingBudgets ?? {})) {
+      if (!Number.isInteger(budgetTokens) || budgetTokens <= 0) {
+        throw new Error(`dsh-local-qol: ${where}thinkingBudgets["${effort}"] must be a positive integer, got ${String(budgetTokens)}`)
+      }
+    }
+    if (profile.defaultThinkingBudget !== undefined && (!Number.isInteger(profile.defaultThinkingBudget) || profile.defaultThinkingBudget <= 0)) {
+      throw new Error(`dsh-local-qol: ${where}defaultThinkingBudget must be a positive integer, got ${String(profile.defaultThinkingBudget)}`)
+    }
+    if (profile.effortControl !== false && profile.budgetField !== 'none') {
+      checkBudgetsFitCap(profile.maxTokens, profile.thinkingBudgets ?? {}, profile.defaultThinkingBudget, where)
+    }
+    if (profile.defaultEffort !== undefined && profile.defaultEffort !== 'off' && (profile.thinkingBudgets ?? {})[profile.defaultEffort] === undefined) {
+      throw new Error(`dsh-local-qol: ${where}defaultEffort "${profile.defaultEffort}" is not a declared effort ("off" + thinkingBudgets keys)`)
+    }
+    if (profile.compactThresholdPct !== undefined
+      && (!Number.isInteger(profile.compactThresholdPct)
+        || profile.compactThresholdPct < 50 || profile.compactThresholdPct > 99)) {
+      throw new Error(`dsh-local-qol: ${where}compactThresholdPct must be an integer 50..99, got ${String(profile.compactThresholdPct)}`)
+    }
+    checkTriggerChoice(profile, where)
+    const profileImages = profile.summarize?.images
+    if (profileImages !== undefined && profileImages !== 'strip' && profileImages !== 'keep') {
+      throw new Error(`dsh-local-qol: ${where}summarize.images must be "strip" or "keep", got "${profileImages}"`)
+    }
+    for (const knob of ['keepTurns', 'toolChars']) {
+      const raw = profile.summarize?.[knob]
+      if (raw !== undefined && (!Number.isInteger(raw) || raw < 0)) {
+        throw new Error(`dsh-local-qol: ${where}summarize.${knob} must be a non-negative integer, got ${String(raw)}`)
+      }
+    }
+    const profileCapRatio = profile.summarize?.capRatio
+    if (profileCapRatio !== undefined && (!Number.isFinite(profileCapRatio) || profileCapRatio < 0.1 || profileCapRatio > 2)) {
+      throw new Error(`dsh-local-qol: ${where}summarize.capRatio must be a number in 0.1..2, got ${String(profileCapRatio)}`)
     }
   }
   if (value.defaultEffort !== undefined && value.defaultEffort !== 'off' && budgets[value.defaultEffort] === undefined) {
-    throw new Error(`dsh-qwen38-local-qol: defaultEffort "${value.defaultEffort}" is not a declared effort ("off" + thinkingBudgets keys)`)
+    throw new Error(`dsh-local-qol: defaultEffort "${value.defaultEffort}" is not a declared effort ("off" + thinkingBudgets keys)`)
   }
   if (value.summarize !== undefined) {
     const images = value.summarize?.images
     if (images !== undefined && images !== 'strip' && images !== 'keep') {
-      throw new Error(`dsh-qwen38-local-qol: summarize.images must be "strip" or "keep", got "${images}"`)
+      throw new Error(`dsh-local-qol: summarize.images must be "strip" or "keep", got "${images}"`)
     }
     for (const knob of ['keepTurns', 'toolChars']) {
       const raw = value.summarize?.[knob]
       if (raw !== undefined && (!Number.isInteger(raw) || raw < 0)) {
-        throw new Error(`dsh-qwen38-local-qol: summarize.${knob} must be a non-negative integer, got ${String(raw)}`)
+        throw new Error(`dsh-local-qol: summarize.${knob} must be a non-negative integer, got ${String(raw)}`)
       }
     }
     const capRatio = value.summarize?.capRatio
     if (capRatio !== undefined && (!Number.isFinite(capRatio) || capRatio < 0.1 || capRatio > 2)) {
-      throw new Error(`dsh-qwen38-local-qol: summarize.capRatio must be a number in 0.1..2, got ${String(capRatio)}`)
+      throw new Error(`dsh-local-qol: summarize.capRatio must be a number in 0.1..2, got ${String(capRatio)}`)
     }
   }
   // The status fields ride the legacy section base only; a 0.2.0 Config has
@@ -318,14 +475,15 @@ export function validateSection(value) {
   if (value.compactThresholdPct !== undefined
     && (!Number.isInteger(value.compactThresholdPct)
       || value.compactThresholdPct < 50 || value.compactThresholdPct > 99)) {
-    throw new Error(`dsh-qwen38-local-qol: compactThresholdPct must be an integer 50..99, got ${String(value.compactThresholdPct)}`)
+    throw new Error(`dsh-local-qol: compactThresholdPct must be an integer 50..99, got ${String(value.compactThresholdPct)}`)
   }
+  checkTriggerChoice(value, '')
   if (value.compaction !== undefined) {
     if (typeof value.compaction?.presetGenerated !== 'boolean') {
-      throw new Error(`dsh-qwen38-local-qol: compaction.presetGenerated must be a boolean, got ${String(value.compaction?.presetGenerated)}`)
+      throw new Error(`dsh-local-qol: compaction.presetGenerated must be a boolean, got ${String(value.compaction?.presetGenerated)}`)
     }
     if (typeof value.compaction?.defaultPreset !== 'string' || value.compaction.defaultPreset.trim() === '') {
-      throw new Error(`dsh-qwen38-local-qol: compaction.defaultPreset must be a non-empty string, got ${String(value.compaction?.defaultPreset)}`)
+      throw new Error(`dsh-local-qol: compaction.defaultPreset must be a non-empty string, got ${String(value.compaction?.defaultPreset)}`)
     }
   }
 }

@@ -450,3 +450,77 @@ test('createChunkTranslator: end() without a finish_reason refuses to report a f
     (error) => error.code === PROVIDER_PROTOCOL_ERROR_CODE && /without a finish_reason/.test(error.message),
   )
 })
+
+test('toOpenAiMessages: developer tool-roster updates become factual system notes', () => {
+  const messages = toOpenAiMessages({
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+      { role: 'developer', content: [
+        { type: 'tool-removal', toolName: 'ops_edit_file' },
+        { type: 'tool-removal', toolName: 'ops_write_file' },
+      ] },
+      { role: 'developer', content: [{ type: 'tool-addition', toolName: 'new_tool' }] },
+    ],
+  })
+  assert.equal(messages.length, 3)
+  assert.equal(messages[1].role, 'system')
+  assert.equal(messages[1].content, 'Note: the tool list changed. Removed: ops_edit_file, ops_write_file.')
+  assert.equal(messages[2].content, 'Note: the tool list changed. Added: new_tool.')
+})
+
+test('toOpenAiMessages: developer text blocks ride verbatim ahead of the change note', () => {
+  const messages = toOpenAiMessages({
+    messages: [{ role: 'developer', content: [
+      { type: 'text', text: 'policy update' },
+      { type: 'tool-addition', toolName: 'x' },
+    ] }],
+  })
+  assert.equal(messages[0].content, 'policy update\nNote: the tool list changed. Added: x.')
+})
+
+test('buildQwenBody: the per-line effort map rewrites the wire effort name', () => {
+  const body = buildQwenBody(
+    { model: 'qwen', messages: [], reasoningEffort: 'medium' },
+    'qwen',
+    { dialect: 'llamacpp', thinkingLevelMap: { medium: 'high' }, thinkingBudgets: { medium: 4096 }, maxTokens: 1024 },
+  )
+  assert.equal(body.chat_template_kwargs.reasoning_effort, 'high')
+})
+test('buildQwenBody: generic effortField and budgetField routing', () => {
+  const base = { dialect: 'llamacpp', thinkingLevelMap: {}, thinkingBudgets: { medium: 4096 }, maxTokens: 1024 }
+  const opts = { model: 'x', messages: [], reasoningEffort: 'medium' }
+  const top = buildQwenBody(opts, 'x', { ...base, effortField: 'top', budgetField: 'thinking_budget' })
+  assert.equal(top.reasoning_effort, 'medium')
+  assert.equal(top.chat_template_kwargs.reasoning_effort, undefined)
+  assert.equal(top.thinking_budget, 4096)
+  assert.equal(top.reasoning_budget_tokens, undefined)
+  const both = buildQwenBody(opts, 'x', { ...base, effortField: 'both' })
+  assert.equal(both.reasoning_effort, 'medium')
+  assert.equal(both.chat_template_kwargs.reasoning_effort, 'medium')
+  const silent = buildQwenBody(opts, 'x', { ...base, budgetField: 'none' })
+  assert.equal('reasoning_budget_tokens' in silent, false)
+  assert.equal('thinking_budget' in silent, false)
+})
+test('buildQwenBody: effortControl off still sends the effort name and thinking but omits only the budget cap', () => {
+  const config = {
+    dialect: 'llamacpp', effortField: 'top', effortControl: false,
+    thinkingBudgets: { low: 2048, medium: 4096, high: 8192, max: 16384 },
+    thinkingLevelMap: { medium: 'high' }, maxTokens: 1024,
+  }
+  const free = buildQwenBody({ model: 'x', messages: [], reasoningEffort: 'medium' }, 'x', config)
+  // Effort mapping stays live: medium maps to wire name high even with the cap off.
+  assert.equal(free.reasoning_effort, 'high')
+  assert.equal(free.chat_template_kwargs.enable_thinking, true)
+  assert.equal(free.chat_template_kwargs.reasoning_effort, undefined)
+  assert.equal('reasoning_budget_tokens' in free, false)
+  // The selected tier's explicit off still disables thinking, as before.
+  const offEffort = buildQwenBody({ model: 'x', messages: [], reasoningEffort: 'off' }, 'x', config)
+  assert.equal(offEffort.reasoning_effort, undefined)
+  assert.equal(offEffort.chat_template_kwargs.enable_thinking, false)
+  assert.equal('reasoning_budget_tokens' in offEffort, false)
+  // Auxiliary calls force thinking off and omit the cap regardless of effortControl.
+  const auxiliary = buildQwenBody({ model: 'x', messages: [], reasoningEffort: 'medium', purpose: 'compaction' }, 'x', config)
+  assert.equal(auxiliary.reasoning_effort, undefined)
+  assert.equal(auxiliary.chat_template_kwargs.enable_thinking, false)
+  assert.equal('reasoning_budget_tokens' in auxiliary, false)
+})

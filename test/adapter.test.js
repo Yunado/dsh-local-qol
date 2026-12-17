@@ -13,7 +13,7 @@ const CONFIG = {
   dialect: 'ninfer',
   contextWindow: 262144,
   maxTokens: 52428,
-  thinkingBudgets: { low: 4096, medium: 8192, xhigh: 16384 },
+  thinkingBudgets: { low: 4096, medium: 8192, high: 12288, xhigh: 16384, max: 16384 },
   thinkingLevelMap: {},
   includeUsage: false,
   defaultEffort: 'medium',
@@ -361,7 +361,7 @@ test('resolveModel: context capacity and the effort vocabulary with budgets', as
   assert.equal(info.defaultMaxTokens, 52428)
   assert.deepEqual(info.inputModalities, ['text', 'image'])
   const ids = info.reasoning.efforts.map((effort) => effort.id)
-  assert.deepEqual(ids, ['off', 'low', 'medium', 'xhigh'])
+  assert.deepEqual(ids, ['off', 'low', 'medium', 'high', 'max'])
   const medium = info.reasoning.efforts.find((effort) => effort.id === 'medium')
   assert.equal(medium.budgetTokens, 8192)
   assert.equal(info.reasoning.defaultEffort, 'medium')
@@ -480,4 +480,273 @@ test('stream: a tool call cut off mid-arguments is not delivered as a complete c
     !chunks.some((chunk) => chunk.type === 'block-end' && chunk.block?.type === 'tool-call'),
     'the truncated tool call is never closed as a complete block',
   )
+})
+
+test('resolveModel: declares the in-history toolUpdate capability (#9)', async () => {
+  const info = await new QwenLocalAdapter(CONFIG).resolveModel('qwen38', 'qwen')
+  assert.equal(info.toolUpdate, 'in-history')
+})
+test('stream: field rejection falls back to another generic wire routing automatically', async () => {
+  const bodies = []
+  let calls = 0
+  const errBody = '{"error":{"message":"unknown field reasoning_budget_tokens","type":"invalid_request_error"}}'
+  const fetch = async (_url, init) => {
+    bodies.push(JSON.parse(init.body))
+    calls += 1
+    if (calls === 1) {
+      return {
+        ok: false, status: 400,
+        headers: { get: () => 'application/json' }, body: null,
+        text: async () => errBody, json: async () => JSON.parse(errBody),
+      }
+    }
+    return sseResponse([
+      'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+      'data: [DONE]\n\n',
+    ])
+  }
+  const adapter = new QwenLocalAdapter({ ...CONFIG, fetch })
+  const chunks = []
+  for await (const chunk of adapter.stream(options())) chunks.push(chunk)
+  assert.equal(chunks.at(-1).type, 'finish')
+  assert.equal(bodies.length, 2)
+  assert.equal(bodies[0].reasoning_budget_tokens, 8192)
+  assert.equal(bodies[1].thinking_budget, 8192)
+  assert.equal('reasoning_budget_tokens' in bodies[1], false)
+  assert.equal(bodies[1].reasoning_effort, 'medium')
+})
+
+test('stream: a context-length 400 is never retried as field routing', async () => {
+  let calls = 0
+  const fetch = async () => {
+    calls += 1
+    return {
+      ok: false, status: 400,
+      headers: { get: () => 'application/json' }, body: null,
+      text: async () => '{"error":{"message":"context_length_exceeded: maximum context length is 262144","type":"invalid_request_error"}}',
+      json: async () => ({}),
+    }
+  }
+  const adapter = new QwenLocalAdapter({ ...CONFIG, fetch })
+  await assert.rejects(
+    (async () => { for await (const _ of adapter.stream(options())) { /* drain */ } })(),
+    (error) => error.code === 'PROVIDER_HTTP_ERROR',
+  )
+  assert.equal(calls, 1)
+})
+test('resolveModel: the exposed four thinking tiers in order off/low/medium/high/max', async () => {
+  const adapter = new QwenLocalAdapter({
+    ...CONFIG,
+    thinkingBudgets: { low: 2048, medium: 4096, high: 6144, xhigh: 8192, max: 8192 },
+  })
+  const info = await adapter.resolveModel('qwen38', 'qwen')
+  assert.deepEqual(info.reasoning.efforts.map((effort) => effort.id), ['off', 'low', 'medium', 'high', 'max'])
+  assert.equal(info.reasoning.efforts.find((effort) => effort.id === 'max').budgetTokens, 8192)
+  assert.equal(info.reasoning.defaultEffort, 'medium')
+})
+test('stream: effort-value rejection learns the supported list, maps via nearest-higher, retries, then remembers', async () => {
+  const bodies = []
+  let calls = 0
+  const detail = '{"error":{"message":"Supported types are xhigh (default), medium, and low","type":"invalid_request_error"}}'
+  const fetch = async (_url, init) => {
+    bodies.push(JSON.parse(init.body))
+    calls += 1
+    if (calls === 1) {
+      return {
+        ok: false, status: 400,
+        headers: { get: () => 'application/json' }, body: null,
+        text: async () => detail, json: async () => JSON.parse(detail),
+      }
+    }
+    return sseResponse([
+      'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+      'data: [DONE]\n\n',
+    ])
+  }
+  const adapter = new QwenLocalAdapter({ ...CONFIG, fetch })
+  const highOptions = { ...options(), reasoningEffort: 'high' }
+  const first = []
+  for await (const chunk of adapter.stream(highOptions)) first.push(chunk)
+  assert.equal(first.at(-1).type, 'finish')
+  assert.equal(bodies.length, 2)
+  assert.equal(bodies[0].reasoning_effort, 'high')
+  assert.equal(bodies[1].reasoning_effort, 'xhigh')
+
+  // The learned map survives on the adapter: the next request sends the mapped
+  // name immediately with no extra validation round-trip.
+  const second = []
+  for await (const chunk of adapter.stream(highOptions)) second.push(chunk)
+  assert.equal(second.at(-1).type, 'finish')
+  assert.equal(bodies.length, 3)
+  assert.equal(bodies[2].reasoning_effort, 'xhigh')
+})
+
+test('stream: a non-effort 400 never triggers effort learning', async () => {
+  let calls = 0
+  const fetch = async () => {
+    calls += 1
+    return {
+      ok: false, status: 400,
+      headers: { get: () => 'application/json' }, body: null,
+      text: async () => '{"error":{"message":"context_length_exceeded: maximum context length is 262144","type":"invalid_request_error"}}',
+      json: async () => ({}),
+    }
+  }
+  const adapter = new QwenLocalAdapter({ ...CONFIG, fetch })
+  await assert.rejects(
+    (async () => { for await (const _ of adapter.stream(options())) { /* drain */ } })(),
+    (error) => error.code === 'PROVIDER_HTTP_ERROR',
+  )
+  assert.equal(calls, 1)
+})
+test('resolveModel: background /v1/models metadata teaches the effort map without a generation request', async () => {
+  const sent = []
+  let metaCalls = 0
+  const fetch = async (url, init) => {
+    if (String(url).endsWith('/models')) {
+      metaCalls += 1
+      return {
+        ok: true,
+        json: async () => ({ data: [{ id: 'qwen', reasoning: { supported_efforts: ['max', 'high', 'low'] } }] }),
+      }
+    }
+    sent.push(JSON.parse(init.body))
+    return sseResponse([
+      'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+      'data: [DONE]\n\n',
+    ])
+  }
+  const adapter = new QwenLocalAdapter({ ...CONFIG, baseURL: 'http://fake.local/v1', dialect: 'llamacpp', effortField: 'top', thinkingLevelMap: {}, fetch })
+  await adapter.resolveModel('qwen38', 'qwen')
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  const chunks = []
+  for await (const chunk of adapter.stream({ ...options(), reasoningEffort: 'medium' })) chunks.push(chunk)
+  assert.equal(chunks.at(-1).type, 'finish')
+  assert.equal(metaCalls, 1)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].reasoning_effort, 'high')
+})
+test('stream: model-family hints map standard tiers when no manual map or discovered list exists', async () => {
+  const sent = []
+  const fetch = async (_url, init) => {
+    sent.push(JSON.parse(init.body))
+    return sseResponse([
+      'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+      'data: [DONE]\n\n',
+    ])
+  }
+  const deepseek = new QwenLocalAdapter({ ...CONFIG, model: 'DeepSeek-V4.1-Flash', dialect: 'llamacpp', effortField: 'top', thinkingLevelMap: {}, fetch })
+  for (const [effort, expected] of [['low', 'low'], ['medium', 'high'], ['high', 'high'], ['xhigh', 'max'], ['max', 'max']]) {
+    const chunks = []
+    for await (const chunk of deepseek.stream({ ...options(), reasoningEffort: effort })) chunks.push(chunk)
+    assert.equal(chunks.at(-1).type, 'finish')
+    assert.equal(sent.at(-1).reasoning_effort, expected)
+  }
+  sent.length = 0
+  const qwen38 = new QwenLocalAdapter({ ...CONFIG, model: 'Qwen3.8-Flash-Next', dialect: 'llamacpp', effortField: 'top', thinkingLevelMap: {}, fetch })
+  const high = []
+  for await (const chunk of qwen38.stream({ ...options(), reasoningEffort: 'high' })) high.push(chunk)
+  assert.equal(high.at(-1).type, 'finish')
+  assert.equal(sent.at(-1).reasoning_effort, 'xhigh')
+  sent.length = 0
+  const manual = new QwenLocalAdapter({ ...CONFIG, model: 'DeepSeek-V4.1-Flash', dialect: 'llamacpp', effortField: 'top', thinkingLevelMap: { medium: 'low' }, fetch })
+  for await (const chunk of manual.stream({ ...options(), reasoningEffort: 'medium' })) { /* drain */ }
+  assert.equal(sent.at(-1).reasoning_effort, 'low')
+})
+test('stream: an unlisted model falls back to broadly supported effort values (max→high) until discovery teaches otherwise', async () => {
+  const sent = []
+  const fetch = async (_url, init) => {
+    sent.push(JSON.parse(init.body))
+    return sseResponse([
+      'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+      'data: [DONE]\n\n',
+    ])
+  }
+  const adapter = new QwenLocalAdapter({ ...CONFIG, model: 'custom-local-llm', dialect: 'llamacpp', effortField: 'top', thinkingLevelMap: {}, fetch })
+  const chunks = []
+  for await (const chunk of adapter.stream({ ...options(), reasoningEffort: 'max' })) chunks.push(chunk)
+  assert.equal(chunks.at(-1).type, 'finish')
+  assert.equal(sent.at(-1).reasoning_effort, 'high')
+})
+test('stream: effortControl off still sends the mapped effort name and thinking, only omitting the budget cap', async () => {
+  const sent = []
+  const fetch = async (_url, init) => {
+    sent.push(JSON.parse(init.body))
+    return sseResponse([
+      'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+      'data: [DONE]\n\n',
+    ])
+  }
+  const adapter = new QwenLocalAdapter({
+    ...CONFIG, dialect: 'llamacpp', effortField: 'top', effortControl: false,
+    thinkingLevelMap: { medium: 'high' }, fetch,
+  })
+  const chunks = []
+  for await (const chunk of adapter.stream({ ...options(), reasoningEffort: 'medium' })) chunks.push(chunk)
+  assert.equal(chunks.at(-1).type, 'finish')
+  const body = sent.at(-1)
+  assert.equal(body.reasoning_effort, 'high')
+  assert.equal(body.chat_template_kwargs.enable_thinking, true)
+  assert.equal(body.chat_template_kwargs.reasoning_effort, undefined)
+  assert.equal('reasoning_budget_tokens' in body, false)
+  assert.equal('thinking_budget' in body, false)
+})
+
+test('resolveModel: effortControl off still exposes the effort ladder (only the budget cap is gated)', async () => {
+  const adapter = new QwenLocalAdapter({ ...CONFIG, effortControl: false })
+  const info = await adapter.resolveModel('qwen38', 'qwen')
+  assert.deepEqual(info.reasoning?.efforts.map((effort) => effort.id), ['off', 'low', 'medium', 'high', 'max'])
+  assert.equal(info.reasoning?.defaultEffort, 'medium')
+  assert.equal(info.toolUpdate, 'in-history')
+})
+
+test('profiles: catalog lists each alias, resolveModel reads its metadata, stream uses its server and sends its wire model', async () => {
+  const posts = []
+  const fetch = async (url, init) => {
+    if (init?.method === 'POST') {
+      posts.push({ url, body: JSON.parse(init.body) })
+      return sseResponse([
+        'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+        'data: [DONE]\n\n',
+      ])
+    }
+    return { ok: false, status: 404, headers: { get: () => '' }, text: async () => '', json: async () => ({}) }
+  }
+  const fast = {
+    ...CONFIG, model: 'wire-fast', displayName: 'Fast Q', baseURL: 'http://fast:9000/v1',
+    dialect: 'llamacpp', effortField: 'top', budgetField: 'reasoning_budget_tokens',
+    thinkingBudgets: { low: 2048, medium: 4096, high: 8192, xhigh: 16384, max: 16384 },
+    thinkingLevelMap: { medium: 'high' }, contextWindow: 200000, maxTokens: 30000,
+    defaultEffort: 'medium', effortControl: true, includeUsage: false,
+  }
+  const adapter = new QwenLocalAdapter({
+    ...CONFIG, model: 'legacy-main', displayName: 'Legacy', baseURL: 'http://legacy:8082/v1',
+    thinkingLevelMap: {}, fetch, profiles: { 'local-fast': fast },
+  })
+
+  const models = await adapter.listModels('qwen38')
+  assert.deepEqual(models.map((model) => [model.id, model.name]), [['legacy-main', 'Legacy'], ['local-fast', 'Fast Q']])
+
+  const info = await adapter.resolveModel('qwen38', 'local-fast')
+  assert.equal(info.name, 'Fast Q')
+  assert.equal(info.context.contextWindow, 200000)
+  assert.equal(info.defaultMaxTokens, 30000)
+  assert.equal(info.reasoning.defaultEffort, 'medium')
+
+  const chunks = []
+  for await (const chunk of adapter.stream({ ...options(), model: 'local-fast', reasoningEffort: 'medium' })) chunks.push(chunk)
+  assert.equal(chunks.at(-1).type, 'finish')
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0].url, 'http://fast:9000/v1/chat/completions')
+  assert.equal(posts[0].body.model, 'wire-fast')
+  assert.equal(posts[0].body.reasoning_effort, 'high')
+  assert.equal(posts[0].body.chat_template_kwargs.enable_thinking, true)
+  assert.equal(posts[0].body.reasoning_budget_tokens, 4096)
 })

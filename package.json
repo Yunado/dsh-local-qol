@@ -1,7 +1,7 @@
 {
-  "name": "dsh-qwen38-local-qol",
-  "version": "0.3.10",
-  "description": "DeepSeek Harness QoL plugin for the local Qwen3.8 line (27B, Flash-Next): per-request thinking budgets on llama.cpp, NInfer, TabbyAPI, and oMLX dialects, vision + tools, and a compaction backend whose summaries stop burning the output cap on thinking.",
+  "name": "dsh-local-qol",
+  "version": "0.4.0",
+  "description": "DeepSeek Harness QoL plugin for local OpenAI-compatible LLM lines (Qwen3.8/Qwen4, DeepSeek, GLM and others): per-request thinking budgets and effort mapping on llama.cpp/basalt, NInfer, TabbyAPI and oMLX dialects, vision + tools, and a compaction backend whose summaries stop burning the output cap on thinking.",
   "type": "module",
   "license": "MIT",
   "icon": "assets/icon.png",
@@ -12,7 +12,8 @@
     "./backend": "./src/backend.js",
     "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
-    "./presets/qwen38.patch.yml": "./presets/qwen38.patch.yml",
+    "./presets/local.patch.yml": "./presets/local.patch.yml",
+    "./presets/qwen38.patch.yml": "./presets/local.patch.yml",
     "./package.json": "./package.json"
   },
   "files": [
@@ -26,13 +27,14 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=22.14"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.3.0-rc.2 <0.4.0-0"
   },
   "dsh": {
     "bundle": {
       "patch": [
         "./cordis.patch.yml",
-        "./presets/qwen38.patch.yml"
+        "./presets/local.patch.yml"
       ]
     },
     "client": {
@@ -49,9 +51,14 @@
   "keywords": [
     "dsh",
     "deepseek-harness",
+    "local-llm",
     "qwen",
     "qwen3.8",
+    "qwen4",
+    "deepseek",
+    "glm",
     "llama-cpp",
+    "basalt",
     "ninfer",
     "tabbyapi",
     "omlx",
@@ -62,19 +69,19 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Yunado/dsh-qwen-local-qol.git"
+    "url": "git+https://github.com/Yunado/dsh-local-qol.git"
   },
   "bugs": {
-    "url": "https://github.com/Yunado/dsh-qwen-local-qol/issues"
+    "url": "https://github.com/Yunado/dsh-local-qol/issues"
   },
-  "homepage": "https://github.com/Yunado/dsh-qwen-local-qol#readme",
+  "homepage": "https://github.com/Yunado/dsh-local-qol#readme",
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.4",
-    "@deepseek-ai/cosmokit": "^1.8.5",
-    "@deepseek-ai/dsh-compaction-basic": "^0.2.0-rc.2",
-    "@deepseek-ai/dsh-llm": "^0.2.0-rc.2",
-    "@deepseek-ai/schemastery": "^3.18.4",
-    "react": "^18.2.0"
+    "@deepseek-ai/cordis": "^4.2.0",
+    "@deepseek-ai/cosmokit": "^1.10.0",
+    "@deepseek-ai/dsh-compaction-basic": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm": "^0.3.0-rc.2",
+    "@deepseek-ai/schemastery": "^3.20.0",
+    "react": "^19.3.1"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-compaction-basic": {

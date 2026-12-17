@@ -2,15 +2,14 @@
  * The Qwen3.8 local-line compaction backend: the stock basic compaction
  * engine with two overrides.
  *
- * - `compactIfNeeded`: before each trigger evaluation, the live
- *   `compactThresholdPct` from the user-settings section (the Settings tab's
- *   slider) becomes the engine's `thresholdRatio`, so moving the slider moves
- *   the next automatic compaction without any restart. `headroomTokens`
- *   always becomes the wall guard (a quarter of the line's output cap), so
- *   even a top-of-slider trigger sits at `window - output - output/4`,
- *   leaving room for one step's growth before the server's context-overflow
- *   wall. Without a settings section (env layer / bare unit receivers) the
- *   row's ratio stands and the guard still applies.
+ * - `compactIfNeeded`: before each trigger evaluation, the live trigger from
+ *   the user-settings section (auto token trigger, manual `compactTriggerTokens`,
+ *   or legacy `compactThresholdPct` read-compatible) becomes the engine's
+ *   `thresholdRatio`, so a saved trigger change applies without restart.
+ *   `headroomTokens` always becomes the wall guard (a quarter of the line's
+ *   output cap), leaving room for one step's growth before the server's
+ *   context-overflow wall. Without a settings section (env layer / bare unit
+ *   receivers) the row's ratio stands and the guard still applies.
  * - `summarize`: the summarizer prefill is trimmed before the one-shot call
  *   (recent reasoning only, images stripped, tool results capped). The trim
  *   keeps the auxiliary call's input bounded so a slow local model does not
@@ -23,8 +22,8 @@
  *   number across window sizes, and a geometrically hopeless prefill is
  *   refused before the call.
  *
- * Mounted as a service row in the `qwen38` preset roster declared by this
- * bundle (`presets/qwen38.patch.yml`), inside the preset's isolated compaction
+ * Mounted as a service row in the `local` agent preset roster declared by this
+ * bundle (`presets/local.patch.yml`), inside the preset's isolated compaction
  * group. The row config is the stock `BasicCompactionConfig`; its `maxTokens`
  * is a FLOOR under the adaptive cap (the row ships 24576 as the no-geometry
  * fallback), never a ceiling for a line that affords more. The
@@ -34,32 +33,17 @@
  * namespace, else environment variables (see {@link resolveTrimKnobs}) so the
  * row carries no keys the stock config schema does not know.
  *
- * @module dsh-qwen38-local-qol/backend
+ * @module dsh-local-qol/backend
  */
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
-import { plainConfig } from './config.js'
+import { plainConfig, DEFAULT_PROVIDER } from './config.js'
 import { prepareSummaryRegion, resolveTrimKnobs, DEFAULT_TRIM_KNOBS, estimatePrefillTokens } from './prepare.js'
 import { NS, liveConfigView } from './settings-section.js'
+import { autoCompactTriggerTokens, wallGuardTokens } from './trigger.js'
 
-/** Inclusive bounds for the live trigger percent (mirrors `validateSection`). */
+/** Inclusive bounds for the legacy live trigger percent (mirrors `validateSection`). */
 const TRIGGER_PCT_MIN = 50
 const TRIGGER_PCT_MAX = 99
-
-/**
- * The wall guard (the engine's `headroomTokens`): a linear safety wiggle above
- * the output cap - a quarter of it, clamped to a quarter of the remaining
- * budget on narrow lines and floored at 1024 so tiny windows keep something.
- * The slider sets the trigger percent directly; the settings tab syncs the
- * output cap to the largest value that keeps `pct x window` reachable
- * (`cap + guard(cap) <= window x (100-pct)/100`), so with this guard the
- * engine's two branches - `window x ratio` and `window - output - headroom` -
- * meet at exactly the requested point. A bigger cap earns a bigger guard;
- * a small window shrinks both.
- */
-const WALL_GUARD_MIN_TOKENS = 1024
-
-/** Fallback guard when the section carries no usable geometry. */
-const WALL_GUARD_FALLBACK_TOKENS = 10000
 
 /**
  * Room the derived summary cap always keeps free below the window: the chat
@@ -83,22 +67,16 @@ function wallGeometry(section) {
 }
 
 /**
- * The wall guard for the active line: the section mirrors the active line's
- * `contextWindow` / `maxTokens`, so the guard follows that line. Mirrored by
- * the client's cap sync.
- * @param section - the resolved user-settings section (or undefined).
+ * The wall guard for one source: the section or profile mirrors the active
+ * line's `contextWindow` / `maxTokens`, so the guard follows that profile.
+ * @param source - settings section or named profile (or undefined).
  * @returns the token count for the engine config's `headroomTokens`.
  */
-function wallGuardTokens(section) {
-  const geometry = wallGeometry(section)
-  if (geometry === undefined) {
-    return WALL_GUARD_FALLBACK_TOKENS
-  }
-  const room = Math.min(
-    Math.floor(geometry.outputTokens / 4),
-    Math.floor((geometry.windowTokens - geometry.outputTokens) / 4),
-  )
-  return Math.max(WALL_GUARD_MIN_TOKENS, room)
+function sourceWallGuardTokens(source) {
+  const geometry = wallGeometry(source)
+  return geometry === undefined
+    ? 10000
+    : wallGuardTokens(geometry.windowTokens, geometry.outputTokens)
 }
 
 /**
@@ -120,15 +98,120 @@ function settingsSection(ctx) {
   return section !== null && typeof section === 'object' ? section : undefined
 }
 
+/** Auto trigger ratio for one source's window/output geometry. */
+function autoThresholdRatio(source) {
+  const geometry = wallGeometry(source)
+  if (geometry === undefined) return undefined
+  const auto = autoCompactTriggerTokens(geometry.windowTokens, geometry.outputTokens)
+  return auto.triggerTokens > 0 ? auto.triggerTokens / geometry.windowTokens : undefined
+}
+
 /**
- * The live trigger ratio from `compactThresholdPct` (a volatile leaf may
- * arrive wrapped, so unwrap first).
- * @param section - the resolved user-settings section (or undefined).
- * @returns the ratio in (0, 1), or undefined when the section carries no valid value.
+ * Resolve one source's threshold ratio. Precedence:
+ * 1. explicit `compactTriggerAuto: true`
+ * 2. manual token count `compactTriggerTokens > 0` (clamped to the hard safe ceiling)
+ * 3. legacy `compactThresholdPct` 50..99 (old effective behavior untouched)
+ * 4. implicit auto token trigger from the profile's own window/output cap.
+ * @param source - resolved section or custom profile (volatile leaves unwrapped).
+ * @returns ratio in (0, 1), or undefined when geometry cannot yield one.
+ */
+function sourceThresholdRatio(source) {
+  if (plainValue(source?.compactTriggerAuto) === true) return autoThresholdRatio(source)
+  const tokens = plainValue(source?.compactTriggerTokens)
+  if (Number.isInteger(tokens) && tokens > 0) {
+    const geometry = wallGeometry(source)
+    if (geometry === undefined) return undefined
+    const guard = wallGuardTokens(geometry.windowTokens, geometry.outputTokens)
+    const safeMax = geometry.windowTokens - geometry.outputTokens - guard
+    if (safeMax <= 0) return undefined
+    return Math.min(tokens, safeMax) / geometry.windowTokens
+  }
+  const pct = plainValue(source?.compactThresholdPct)
+  if (Number.isInteger(pct) && pct >= TRIGGER_PCT_MIN && pct <= TRIGGER_PCT_MAX) return pct / 100
+  return autoThresholdRatio(source)
+}
+
+/**
+ * The live trigger ratio for the top-level/default profile.
+ * @param section - resolved user-settings section (or undefined).
+ * @returns ratio in (0, 1), or undefined when no usable geometry/value exists.
  */
 function liveThresholdRatio(section) {
-  const pct = plainValue(section?.compactThresholdPct)
-  return Number.isInteger(pct) && pct >= TRIGGER_PCT_MIN && pct <= TRIGGER_PCT_MAX ? pct / 100 : undefined
+  return sourceThresholdRatio(section)
+}
+
+/** Provider route ids that serve every profile (the legacy default is qwen38). */
+function providerIds(section) {
+  const raw = plainValue(section?.provider)
+  if (Array.isArray(raw)) {
+    const ids = raw.map((route) => String(route).trim()).filter((route) => route !== '')
+    if (ids.length > 0) return ids
+  }
+  return [DEFAULT_PROVIDER]
+}
+
+/** Profile-local trigger ratio, falling back to the default line's ratio. */
+function profileThresholdRatio(profile, fallback) {
+  return sourceThresholdRatio(profile) ?? fallback
+}
+
+/**
+ * Exact provider/model policies for the named profiles. The legacy default
+ * profile stays the engine-global policy (so unknown aliases keep its rules);
+ * each custom profile routes by its stable model id and overrides the default.
+ * @param section - resolved live settings section.
+ * @param base - validated row base configuration.
+ * @param override - optional `{provider, model, maxTokens}` for one summarizer call.
+ * @returns modelPolicies entries accepted by BasicCompactionEngine.
+ */
+function profilePolicies(section, base, override = null) {
+  const profiles = section?.profiles
+  if (profiles === null || typeof profiles !== 'object' || Array.isArray(profiles)) return []
+  const fallbackRatio = liveThresholdRatio(section) ?? base.thresholdRatio
+  const providers = providerIds(section)
+  const policies = []
+  for (const [id, profile] of Object.entries(profiles)) {
+    if (profile === null || typeof profile !== 'object') continue
+    const ratio = profileThresholdRatio(profile, fallbackRatio)
+    const guard = sourceWallGuardTokens(profile)
+    const floor = Math.max(base.maxTokens ?? 0, Number.isInteger(profile.maxTokens) ? profile.maxTokens : 0)
+    for (const provider of providers) {
+      policies.push({
+        provider,
+        model: id,
+        thresholdRatio: ratio,
+        headroomTokens: guard,
+        maxTokens: override !== null && override.provider === provider && override.model === id && override.maxTokens !== undefined
+          ? override.maxTokens
+          : floor,
+      })
+    }
+  }
+  return policies
+}
+
+/** The routed provider/model for the current conversation, when one is visible. */
+function targetRoute(agent) {
+  const header = typeof agent?.session?.requestHeader === 'function' ? agent.session.requestHeader() : undefined
+  const config = header?.config
+  if (typeof config?.provider === 'string' && typeof config?.model === 'string') {
+    return { provider: config.provider, model: config.model }
+  }
+  const options = agent?.options
+  if (typeof options?.provider === 'string' && typeof options?.model === 'string') {
+    return { provider: options.provider, model: options.model }
+  }
+  return undefined
+}
+
+/** Profile block matching the routed model, else the legacy default section. */
+function profileForTarget(section, target) {
+  const profiles = section?.profiles
+  if (profiles !== null && typeof profiles === 'object' && !Array.isArray(profiles)
+    && target !== undefined && Object.hasOwn(profiles, target.model)) {
+    return profiles[target.model]
+  }
+  return section
 }
 
 /**
@@ -148,11 +231,11 @@ export class QwenLocalCompaction extends BasicCompactionEngine {
    * Apply the live trigger ratio and the linear wall guard to the engine
    * config, then delegate: the pressure decision stays the stock path
    * (`min(window x thresholdRatio, window - reserved output - headroomTokens)`).
-   * The slider sets the ratio directly; the settings tab keeps the output cap
-   * synced so the two branches meet at exactly `ratio x window`, and the guard
-   * (a quarter of the cap) is the safety wiggle below the wall. Without a live
-   * ratio the row base's ratio stands, so a removed setting never leaves a
-   * stale one; the guard applies either way.
+   * The trigger is an independent absolute token count (auto derived per
+   * profile or a manual token ≤ window - output - guard); the guard is the
+   * safety wiggle below the wall. Without a resolvable live ratio the row
+   * base's ratio stands, so a removed setting never leaves a stale one; the
+   * guard applies either way.
    * @param agent - agent whose latest durable routed request is measured.
    * @param trigger - normal step-boundary pressure or context-overflow recovery.
    * @param signal - live turn cancellation signal forwarded to summarization.
@@ -162,10 +245,11 @@ export class QwenLocalCompaction extends BasicCompactionEngine {
     const base = this.baseConfig ?? this.config
     const section = settingsSection(this.ctx)
     const ratio = liveThresholdRatio(section)
-    const guard = wallGuardTokens(section)
+    const guard = sourceWallGuardTokens(section) ?? 10000
+    const modelPolicies = profilePolicies(section, base)
     this.config = ratio === undefined
-      ? { ...base, headroomTokens: guard }
-      : { ...base, thresholdRatio: ratio, headroomTokens: guard }
+      ? { ...base, headroomTokens: guard, modelPolicies }
+      : { ...base, thresholdRatio: ratio, headroomTokens: guard, modelPolicies }
     return super.compactIfNeeded(agent, trigger, signal)
   }
 
@@ -190,29 +274,40 @@ export class QwenLocalCompaction extends BasicCompactionEngine {
    * @returns safe text summary blocks and the exact auxiliary call envelope and output.
    */
   async summarize(input, agent, signal) {
-    // Trim knobs and line geometry, live: the user-settings section's
-    // resolved `summarize` block when its namespace is registered (the schema
-    // resolves it complete, with defaults for untouched fields), else the
-    // environment layer.
+    // Trim knobs and geometry follow the routed profile when one is visible:
+    // top-level defaults for the legacy profile, the profile block for a named
+    // model. Without a routed target, the legacy section (or env layer) stands.
     const section = settingsSection(this.ctx)
-    const sectionKnobs = section?.summarize
+    const target = targetRoute(agent)
+    const profile = profileForTarget(section, target)
+    const sectionKnobs = (profile !== undefined && profile !== null && typeof profile === 'object' && profile !== section
+      && profile.summarize !== undefined)
+      ? profile.summarize
+      : section?.summarize
     const knobs = sectionKnobs !== undefined && typeof sectionKnobs === 'object'
       ? { ...DEFAULT_TRIM_KNOBS, ...sectionKnobs }
       : resolveTrimKnobs(process.env)
     const prepared = prepareSummaryRegion(input.messages, knobs)
-    const geometry = wallGeometry(section)
+    const geometry = wallGeometry(profile)
+    const base = this.baseConfig ?? this.config
     if (geometry !== undefined) {
-      const base = this.baseConfig ?? this.config
       const prefill = estimatePrefillTokens(prepared, input.tools)
       const floor = Math.max(base.maxTokens ?? 0, geometry.outputTokens)
       const upper = geometry.windowTokens - prefill - SUMMARY_MARGIN_TOKENS
       if (upper < floor) {
-        throw new Error(`dsh-qwen38-local-qol: compaction refused before the call: the trimmed summarizer prefill (~${prefill} tokens) leaves ${Math.max(upper, 0)} tokens of the ${geometry.windowTokens}-token line for a checkpoint that needs at least ${floor}. Lower the trigger percent, keep fewer turns or fewer tool characters, or raise the line's context window.`)
+        throw new Error(`dsh-local-qol: compaction refused before the call: the trimmed summarizer prefill (~${prefill} tokens) leaves ${Math.max(upper, 0)} tokens of the ${geometry.windowTokens}-token line for a checkpoint that needs at least ${floor}. Lower the compaction trigger tokens, keep fewer turns or fewer tool characters, or raise the line's context window.`)
       }
       const ratio = Number(knobs.capRatio)
       const safeRatio = Number.isFinite(ratio) && ratio > 0 ? Math.min(Math.max(ratio, 0.1), 2) : DEFAULT_TRIM_KNOBS.capRatio
       const desired = Math.max(floor, Math.ceil(safeRatio * prefill))
-      this.config = { ...base, maxTokens: Math.min(desired, upper) }
+      const cap = Math.min(desired, upper)
+      const profiles = section?.profiles
+      const customTarget = target !== undefined && profiles !== null && typeof profiles === 'object'
+        && !Array.isArray(profiles) && Object.hasOwn(profiles, target.model)
+      const override = customTarget ? { provider: target.provider, model: target.model, maxTokens: cap } : null
+      this.config = { ...base, maxTokens: cap, modelPolicies: profilePolicies(section, base, override) }
+    } else {
+      this.config = { ...base, modelPolicies: profilePolicies(section, base) }
     }
     return super.summarize({ ...input, messages: prepared }, agent, signal)
   }

@@ -1,323 +1,135 @@
-# dsh-qwen38-local-qol 设计稿
+# dsh-local-qol 设计稿（v0.4.0）
 
-> 一个 DSH 插件，让 **stock dsh（零核心补丁、零 pi-ai patchfile）** 跑好本地
-> Qwen3.8 线（27B + Flash-Next；四服务器线：llama-server / NInfer / TabbyAPI / oMLX）：
-> 逐请求 thinking 预算 + 长会话 compaction 不再被 thinking 吃满帽子。
->
-> 内容来源 = 现网验证过的两条补丁链（compaction 9-file + reasoning 13-file），
-> 从"每版 dsh 重切核心 diff"改造成"依赖公共缝的插件"。
+> 最后更新：2026-12-16。本文只描述当前 v0.4.0 实现，旧 v0.2/v0.3 设计记录已移除。
 
-## 1. 名字（已定）
+## 1. 定位与命名
 
-**`dsh-qwen38-local-qol`**（用户两轮定名：先留 27b 防 Flash-Next 混淆 → 用户本机
-Flash-Next 也好用 → 家族级命名，不锁尺寸；"qol" = 定位诚实：本地 Qwen 线的
-生活质量层，不抢 dsh-dcp（确定性压缩）/ dsh-llamacpp（text-only adapter）生态位）。
+DSH 0.3.0 时代的本地 OpenAI 兼容 LLM 适配插件。零核心补丁、零 pi-ai patchfile，所有能力走插件公共缝：
 
-- 仓库：`Yunado/dsh-qwen38-local-qol`（单包）
-- tagline: "Local Qwen3.8 line for DeepSeek Harness: per-request thinking
-  budgets + compaction that survives long thinking sessions. Four server lines
-  (llama.cpp / NInfer / TabbyAPI / oMLX); Qwen3.8-Flash-Next runs on the same
-  llama.cpp / TabbyAPI dialects (user-verified)."
+- npm 包名 `dsh-local-qol`，版本 `0.4.0`。
+- 插件 `name = 'local-qol'`。
+- Provider 路由 id 默认仍是 `qwen38`（也可是配置里的 `provider` 数组）。保留这个旧 id 让存量会话、provider 引用和 `agent-default-model` 行继续解析。
+- 设置 namespace 仍是 `qwen38`，因为它是 profile 里的插件行 id；设置页自己的 slot id 是 `local-qol`。
+- Agent preset id 是 `local`（宿主无自定义 preset locale 支持；卡片和 session 共用短名 `Local mode`，描述固定为中英各一句，两种界面都可读，长度压在宿主卡片四行 clamp 内），loader 行 `preset-local`，preset 文件 `presets/local.patch.yml`；旧导出路径 `./presets/qwen38.patch.yml` 别名指向同一文件。
+- 旧会话里的 preset id `qwen38` 用 `scripts/migrate-session-preset.mjs` 备份后改为 `local`。
 
-### 家族兼容（Qwen3.8-Flash-Next，2026-08-26 发布）
+## 2. 两个半边
 
-Flash-Next = 超稀疏 MoE（125B 主模型 + 51B n-gram embedding，6B active/token，
-"Qwen4 architecture preview"，262K ctx）。兼容 = **配置级**：
-
-| 维度 | Flash-Next |
-|---|---|
-| server 路由 | llama.cpp（Unsloth `qwen4exp` 分支）/ vLLM / SGLang，全是 OpenAI 兼容 `/v1/chat/completions`，adapter 同 wire，改 `baseURL`/`model` |
-| effort 方言 | Qwen3.8 家族模板统一支持 `reasoning_effort`/`enable_thinking`（家族默认 xhigh = 过度思考问题本身） |
-| thinking budget | 服务端执行（llama `--reasoning-budget` / vLLM 机制）；服务端不支持则优雅降级（发送不报错） |
-| compaction 半区 | summarizer 层行为，模型/架构无关 |
-| NInfer | 暂无 Flash-Next 工件（0.5.0 只有 27B NVFP4）；Flash-Next 走 **TabbyAPI 线**（exllamav3，用户生产线验证）/ llama.cpp 线 |
-
-## 2. 架构：一个包，两个 registration（都是 effects）
-
-DSH 插件契约（cookbook `adding-a-package.md`）：plugin = `name/inject/apply/Config`，
-所有贡献走 `ctx.effect()` / `ctx.on()`，registry `register()` 返回 disposer。
-
-| 半区 | 缝 | 做法 |
+| 半边 | 挂载点 | 文件 |
 |---|---|---|
-| A：reasoning/effort | `ctx.llm.registerAdapter(['qwen38'], adapter)`（dsh-llamacpp 同款缝） | 自研 provider adapter：多方言 wire（llama.cpp / NInfer / TabbyAPI / oMLX，§5）+ 逐请求 thinking budget + vision + tools + reasoning_tokens usage。**不走 pi-ai**（pi-ai 补丁是 build-time 的，插件够不着） |
-| B：compaction | compaction backend 缝（docs/subsystems/compaction.md："a tokenizer- or template-based backend is a sibling package implementing the same interface"；`summarize()` = sole subclass hook） | **subclass compaction-basic backend**，override `summarize(input, owner, abort)`：reasoning-off 派发 + 三裁剪（剥图 / 近 5 轮 reasoning / tool 结果 2000 字，逻辑从现有补丁原样搬），复用导出的 `frameSummary` / `summarizeWithLlm` 保住 warm-prefix 缓存重放 |
+| Provider adapter | 插件根行 `qwen38` 的 `llm.registerAdapter()` | `src/index.js`、`src/adapter.js`、`src/wire.js` |
+| Compaction backend | `local` preset 的 isolated compaction group 里的 `dsh-local-qol/backend` 行 | `src/backend.js`、`src/prepare.js` |
 
-### 挂载（M0 判定后定稿。web profile 的 compaction 活体在 per-session preset，profile patch 够不着）
+插件总入口 `src/index.js` 做五件事：解析并发布 live config 镜像给 compaction backend；关闭官方自动 Config 表单（插件自带设置页）；按可选 `attachments` 服务解析图片；按 live config 创建 adapter；监听 `loader/volatile-update`，配置快照变化时 `registration.replace()` 刷新模型目录。
 
-> **[已被 §13 取代]** 0.2.0-rc.2 起 agent preset 可被 bundle patch 直接声明：
-> qwen38 preset（roster + compaction 行 + registry default）= `presets/qwen38.patch.yml`，
-> boot 零写盘，setup 脚本退役。下面 M0 时代的目录生成方案保留作历史。
+## 3. 配置与多 profile
 
-**M0 证据**（dump + 源码）：web profile root 层的 compaction 行（compaction-basic /
-command-compact / tool-result-pruner）全被 dsh-web-app 补丁 `disabled: true`；
-真正压缩 = standard agent preset 的 isolated group（preset 文件按原样 standing
-mount，agent-presets 无 patch 流）。dsh-dcp 的 root 层接管只在 root 行开启的
-profile（其 tui profile）有效。
+### 3.1 存储形状
 
-因此两半区两个落点：
+`src/settings-section.js` 的 `Config` 是 cordis Config，每个用户可编辑叶子都是 `.volatile()`；`profiles` 整个 dict 作为一个 volatile 值。`sectionSchema()` 提供同形状的 plain schema 供解析与校验测试。
 
-```yaml
-# 用户 profile 的 cordis.patch.yml（示例 = 生产 ninfer 线：patch 行可显式声明各线几何）
-- insert:
-    - id: qwen38
-      name: dsh-qwen38-local-qol
-      config:
-        baseURL: http://localhost:8082/v1
-        model: qwen3.8-27b-nvfp4
-        dialect: ninfer
-        contextWindow: 262144
-        maxTokens: 52428
-        thinkingBudgets: { low: 4096, medium: 8192, xhigh: 16384 }   # 漏配档位回退 xhigh 值（thinking 开的请求永远带帽）
-```
+- 顶层字段：旧的单服务器表单，同时是**不可删除的默认 profile**。它保持原模型 id（例如 `DeepSeek-V4.1-Flash`），所以存量会话仍绑定它。
+- `profiles`：`Schema.dict(profileForm()).default({})`。key 是稳定路由 id（形如 `local-mxq…`）；value 是该 profile 的完整服务器配置：`displayName`、`baseURL`、`model`、`apiKey`、`dialect`、`effortField`、`budgetField`、`contextWindow`、`maxTokens`、`thinkingBudgets`、`defaultThinkingBudget`、`defaultEffort`、`effortControl`、`thinkingLevelMap`、`includeUsage`、`summarize`，以及触发点 `compactTriggerAuto` / `compactTriggerTokens`（旧 `compactThresholdPct` 只读兼容）。
+- `displayName` 仍是 Config 项，但设置页保存一律写空串，所以卡片和选择器标题直接用 `model`；patch/env 可给默认 profile 设定显示名。
+- `resolveConfig(config, env)` 返回默认 profile 的解析结果，并返回 `profiles` map；每个自定义 profile 独立解析，附上 `id`。旧 `line` + `lines` 分线结构仍被配置解析器兼容，但设置页忽略它；默认 profile UI 保存会写 `line: ''` 关闭旧选择器。
+- `validateSection(value)` 校验顶层与每个 live custom profile：dialect/routing 枚举、正整数几何、预算为正、`budget + 8192 ≤ output cap`、summary trim/pct 范围，以及每个 profile 的 `defaultEffort` 在自身预算键里。
 
-**包内 bundle patch 自带的新装块只有两个锚点字段**（`dialect: llamacpp` + `baseURL:
-http://localhost:8080/v1`，c95e226 的"新装开在 llama 线"意图）；其余数值一律走 config.js
-缺省单一事实源，plugin.test 的契约测试钉死这个形状防再漂移（历史上整块复制漂移进过 27B
-残骸）。上面这种**完整几何块是用户在自己 profile 里手写/设置 tab 保存的形状**。内置新装默认统一 `{131072, 16384}`
-（starter 值，任何本地服务都扛得住；用户按服务端真实 ctx 上调；client `LINE_WINDOW_DEFAULTS`
-与 `DEFAULT_*` 常量同源，§13 的滑杆联动保证任何几何下触发点精确）。其余三线同形状，
-仅 endpoint/model/dialect 不同。
+### 3.2 默认值
 
-```yaml
-# compaction backend 行 → 用户 preset 缝（~/.dsh/.agent-presets/qwen38/agent.cordis.yml）
-# 由 setup 脚本从【当前安装的】standard preset 生成（抄全量 + compaction 组内
-# compaction-basic 行替换为我们的 backend 行）→ 跟版无手工漂移
-- id: compaction
-  name: cordis:group
-  group: true
-  isolate:
-    compaction: true
-    toolResultPruner: true
-  config:
-    - id: compaction-basic
-      name: dsh-qwen38-local-qol      # ← 我们的 backend（subclass basic）
-    - id: command-compact
-      name: '@deepseek-ai/dsh-command-compact'
-    - id: tool-result-pruner
-      name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
-      config: { thresholdChars: 8192, headChars: 4096, tailChars: 1024 }
-```
+- 几何：`contextWindow 131072`，`maxTokens 32768`。
+- thinking budgets：low 2048 / medium 4096 / high 8192 / max 16384；隐藏兼容别名 xhigh 16384。旧 top-only xhigh map 向上展开到 high/max。
+- 默认 effort medium；`effortControl` 默认 true；`thinkingLevelMap` 默认 `{}`；新配置触发点走 auto（存在旧 `compactThresholdPct` 50..99 时按等价手动 token 兼容）；summary trim 默认 strip / 5 turns / 2000 chars / capRatio 0.75。
+- 触发几何：`G=wallGuard(W,O)`，auto `R=max(ceil(15%W), min(16384, ceil(25%W)), O+G)`，`T=W-R`；手动 `compactTriggerTokens` 必须 `1..W-O-G`。编辑 W/O/budgets/trigger 互不重写其他字段；只有几何无解/越界红字拒绝，`T < 50%W` 仅黄条提醒仍可保存。
+- 环境变量优先 `DSH_LOCAL_QOL_*`，兼容读取旧 `DSH_QWEN38_*`。
 
-- `package.json` 带 `dsh.bundle.patch: ./cordis.patch.yml` → `dsh plugin add
-  github:Yunado/dsh-qwen38-local-qol` 挂 provider 行；`npx dsh-qwen38-local-qol-setup`
-  生成用户 preset（幂等 + 备份，dsh-dcp setup 同款）；GUI 选 `qwen38` preset。
-- 离线验证 = `dsh --profile web --patch <yml> --dump-config`（root 层行落位已验：
-  dump 538 行基线 provenance 全对；preset 层 = M1 headless boot 验证）。
-- **M1 待核**：preset 目录的插件名解析（向上 node_modules 走查到不到
-  profiles/web/node_modules）→ 备选 = 行内相对路径（preset 自带 lib，
-  discovery.ts L246 "a row naming a file the preset ships resolves the way the mount will"）。
+## 4. Adapter 与多 profile 路由
 
-## 3. 缝证据（全部核实过）
+### 4.1 目录
 
-| 缝 | 证据 |
-|---|---|
-| `summarize()` subclass hook | rc.2（b150a551b8）**与** alpha.3 都有：`protected async summarize(` + "sole subclass customization hook"；`summarizer.ts` 导出 `SummarizationInput` / `SummaryResult` / `summarizeWithLlm` / `frameSummary` |
-| compaction 挂载语法 | fan56/dsh-dcp `cordis.patch.yml`：`- id: compaction-basic, disabled: true` + `- insert: - id: dsh-dcp, name: '@aiwayds/dsh-dcp'`；README："挂在 dsh 的压缩接口上，只替换'摘要'这一环，继承官方触发/保留/锁/tool-pairing"，65 测试 |
-| provider adapter 缝 | jwilson411/dsh-llamacpp：`ctx.llm.registerAdapter(['llamacpp'], adapter)`；`LlmAdapter`/`LlmError`/`attributionHeaders`/`errorChain` 来自 `@deepseek-ai/dsh-llm`；text-only（vision/tool 块显式拒）；我们要做的正是它没做的部分 |
-| 外部插件包结构 | 两个样板一致：`package.json`（type module、`dsh.bundle.patch`、peer+dev 双列 dsh 依赖、`overrides` 钉版、`node --test`）+ `cordis.patch.yml` + `lib/`（dsh-dcp）或 `src/`（dsh-llamacpp）+ README + LICENSE(MIT) |
-| token meter 图像计价缝 | alpha.3 `LlmRuntime.imageRequestPricing`（packages/llm/llm/src/index.ts L659-660）对注册 adapter **无守卫调用** `adapter.imageRequestPricing(provider, model)`；rc.2 `LlmAdapter` 基类**没有**该方法 → rc.2 系 adapter 在 alpha.3 树下 `tokenMeter.measure()` 抛 `not a function`，被 compaction pre-step 的 catch 吞掉（`TargetPressureConfigError` 之外的错误只 warn 后继续）→ **压力压缩静默永不触发**（2026-09 长会话真机实测坐实，已补 adapter 实现） |
+- `listModels(provider)` 返回默认模型 `{ id: config.model, name: config.displayName || config.model }`，再按 `profiles` 插入顺序返回每个自定义 profile `{ id: <profile key>, name: profile.displayName || profile.model || id }`，`inputModalities: ['text','image']`，重复 id 跳过。
+- 因此 composer 的 `Local LLM` 子菜单直接列出所有 profile 别名；选某一行只把请求的 `options.model` 设成该别名，不改全局配置。
 
-## 4. 配置 schema
+### 4.2 解析与请求
 
-### Provider `qwen38`
+`#selection(model)` 是真正路由点：
 
-| 键 | 类型 | 默认 | 说明 |
-|---|---|---|---|
-| `baseURL` | string | `http://localhost:8080/v1`（llama）；四线缺省端口阶梯 8080/8081/8082/8083 | 含 `/v1`，不重复拼 |
-| `model` | string | 必填 | 服务端 alias |
-| `apiKey` | string | 无（不发 Authorization） | 或服务端 `--api-key` 同值 |
-| `dialect` | `'ninfer' \| 'llamacpp' \| 'tabbyapi' \| 'omlx'` | 必填 | 决定 effort/budget 的 wire 位置（见 §5） |
-| `contextWindow` | int | 必填 | 透传给 harness 路由 |
-| `maxTokens` | int | 必填 | 映射 `max_tokens`（llama-server 不读 `max_completion_tokens`） |
-| `thinkingBudgets` | `{low, medium, xhigh}` | `{4096, 8192, 16384}` | 逐请求预算，wire 字段名按方言分道（§5：llama `reasoning_budget_tokens`（需服务端带 `--reasoning-budget` 补丁/消息）/ NInfer 发送但由服务端 `--default-thinking-budget` 封顶 / TabbyAPI 原生接受 / oMLX 顶层 `thinking_budget`）；漏配档位回退 xhigh 值，thinking 开的请求永远带硬帽 |
-| `vision` | bool | `true` | 图片块 → `image_url`（data URL） |
+- 若 `model` 等于自定义 profile key，选该 profile 的完整配置；wire 模型用 `profile.model`。
+- 否则走默认顶层配置；wire 模型保留历史语义 `options.model || config.model`（未知 alias 仍按其原名发送，旧自定义模型值行为不变）。
 
-### Compaction `qwen38-compaction`
+`resolveModel(provider, model)`：
 
-| 键 | 默认 | 说明 |
-|---|---|---|
-| `summarizeImages` | `'strip'` | 现有补丁 3 knob 原样（`'strip'\|'keep'`） |
-| `summarizeReasoningKeepTurns` | `5` | `0` = 全剥 |
-| `summarizeToolResultMaxChars` | `2000` | `0` = 不截 |
-| `maxTokens` | 该线输出帽（starter `16384`） | 摘要帽 = 插件输出帽（绕开 preset isolated group 的 8192 死角：后端自持；联动几何见 §13） |
+- 取上面选出的配置，返回 `context.contextWindow`、`defaultMaxTokens`、`inputModalities`、`toolUpdate: 'in-history'`。
+- 档位梯始终是 `off/low/medium/high/max`，`defaultEffort` 来自该 profile。
+- 只有 URL 非空才在后台跑一次 `/v1/models` 探测（按 profile + server + wire model variant 去重）；400/422 校验错误学到的 wire mapping 与 metadata 探测 mapping 都按 variant 存在 Map 里，不污染其他 profile。
 
-## 5. Wire 映射（多方言分道）
+`stream(options)`：
 
-| 请求件 | `dialect: 'llamacpp'`（llama-server + froggeric v22.1 jinja 模板） | `dialect: 'ninfer'`（0.5.0） | `dialect: 'tabbyapi'`（ExLlamaV3） | `dialect: 'omlx'`（Apple Silicon MLX） |
-|---|---|---|---|---|
-| effort | `chat_template_kwargs.reasoning_effort`（模板 kwargs 白名单；顶层被忽略） | 顶层 `reasoning_effort` | 顶层 `reasoning_effort` | 顶层 `reasoning_effort` |
-| effort off | `chat_template_kwargs.enable_thinking: false` | `reasoning_effort: 'none'` | `reasoning_effort: 'none'` | `chat_template_kwargs.enable_thinking: false` |
-| thinking budget | `reasoning_budget_tokens`（服务端补丁输出 `completion_tokens_details.reasoning_tokens`） | 发送即忽略（服务端默认帽 16384） | `reasoning_budget_tokens`（原生按请求执行） | 顶层 `thinking_budget`（原生按请求执行，Pydantic model ChatCompletionRequest） |
-| vision | `image_url`（服务端 `--image-min/max-tokens` 强制 resize） | `image_url`（客户端预缩 ≤1024 长边） | `image_url`（token meter 未钉，请求正常） | `image_url`（token meter 未钉，请求正常） |
-| tools | 标准 `tools` 数组 + `tool_calls` 流 | 同左 | 同左 | 同左（OpenAI 兼容 `tool_calls` stream deltas） |
-| 辅助请求的 tools（`purpose: 'compaction'` / `'session-title'`） | 保留 `tools`（前缀缓存不变），另发 `tool_choice: 'none'`：不许调用工具，免得摘要只剩一个工具调用 | 同左 | 同左 | 同左 |
-| maxTokens | `max_tokens` | `max_tokens` | `max_tokens` | `max_tokens` |
+- 用选中 profile 的 baseURL、API key、dialect、thinkingLevelMap、effortField、budgetField、thinkingBudgets 组装请求。
+- `buildQwenBody(options, fallbackModel, config, imageDataUrls, wireModel)` 的第五参数强制 wire model 给自定义 alias 用；options.model 仍是路由 alias。
+- 探测/400 学到的映射只作用于对应 variant。
+- adapter 的 `url` getter 保留默认配置 URL 供诊断/兼容；实际请求 URL 来自选中 profile。
 
-finish_reason 映射：`stop`→stop、`tool_calls`→tool-calls、`length`→**max-tokens**
-（截断不当完成报，dsh-llamacpp 同款）。流结束却没有 finish_reason（连接提前关闭，或代理直接发 `[DONE]`）
-→ PROVIDER_PROTOCOL_ERROR，不报 stop：被截断的正文、工具调用或压缩摘要不当完成。错误 = `LlmError` 稳定 code 表
-（PROVIDER_UNREACHABLE / _HTTP_ERROR / _ERROR / _PROTOCOL_ERROR / UNSUPPORTED_CONTENT）。
+`imageRequestPricing(provider, model)` 按选中 profile 的 dialect 给价：llamacpp 钉 1536，NInfer 用 patch 公式，tabbyapi/omlx 返回 unknown。
 
-## 6. 文件布局
+### 4.3 目录热更新
 
-```
-dsh-qwen38-local-qol/                      （raw ESM + JSDoc，src 全 .js，无 TS）
-  package.json        # dsh.bundle.patch + client.inject(locale) + peers(^0.1.1-rc.2) + node --test
-  cordis.patch.yml    # §3 挂载（provider 行）
-  src/
-    index.js          # plugin：name/inject/apply/Config；adapter + settings 两个 effect
-    adapter.js        # qwen38 LlmAdapter（stream 解析 + usage 映射 + imageRequestPricing）
-    wire.js           # 四方言请求构建（§5 表）+ budget 回退/字段分道
-    backend.js        # Qwen38CompactionBackend extends compaction-basic（override summarize）
-    prepare.js        # summarize 前三裁剪（剥图 / 近 5 轮 reasoning / tool 结果 2000 字帽）
-    config.js         # 两半区 schemastery schema + DEFAULT_* 常量
-    settings-section.js # settings ns 注册（schema/entry/validate，跨字段 fail-loud）
-    client.js         # 设置 tab 组件（四线记忆 + 按线 apiKey 掩码/眼睛 + 裁剪旋钮 + 压缩触发滑杆/帽联动）
-    client-entry.js / client.css  # client 半区入口 + 样式
-  lib/client.js       # esbuild 产物（CJS + load() 包装，web loader 按字节执行；改 src/client.js 后 scripts/build-client.mjs 重建并提交）
-  test/               # node --test：wire/stream/prepare/settings-section/client-built/plugin/setup（158 用例）
-  docs/               # 六图（server/tab/preset × en/cn）
-  README.md           # 中英双语：安装/四线/wire 说明/验证
-  DESIGN.md           # 本稿
-  LICENSE             # MIT
-```
+`index.js` 的 advertised 快照含默认 provider/model/displayName/context/maxTokens/budgets/defaultEffort，再含每个 custom profile 的 `[id, model, displayName, contextWindow, maxTokens, thinkingBudgets, defaultEffort]`。Add/Edit/Delete/重命名 profile 后 `loader/volatile-update` 触发 `replace()` 重新发布目录；`effortControl` 不改变目录，不入快照。
 
-## 7. 版本钉定
+## 5. Wire 语义
 
-- peer/dev/overrides 钉 **`0.1.1-rc.2`**（npm latest；dsh-dcp 钉 rc.6、dsh-llamacpp
-  钉 rc.2 同款策略）；`summarize()` 缝在 rc.2 已核实存在，alpha.3 树兼容性
-  M0 实测（在 0.1.2-alpha.3 生产 profile 装插件跑一遍）。
-- dsh 升版时：缝未变 → 只升 peer 钉定 + 跑测试；缝变了 → 单文件适配。
-  **对比现状：每版重切 9+13-file 核心 diff（已切 3 次）。**
+`src/wire.js` 把 harness 消息投影成 chat-completions JSON：
 
-## 8. 测试计划（keyless，`node --test`）
+- `reasoning_effort` 的档位梯始终暴露给 DSH。
+- `auxiliary = purpose === 'compaction' || 'session-title'`。
+- `thinkingOn = !auxiliary && effort !== undefined && effort !== 'off'`。
+- thinking ON：按 `thinkingLevelMap` 或 family hint/learned map 得出 wire effort，经 `effortField`（`top` / `kwargs` / `both`）发送，并写 `enable_thinking: true`。
+- 预算帽只在 `thinkingOn && effortControl !== false` 时发送；`budget = thinkingBudgets[effort] ?? max ?? xhigh ?? 16384`，经 `budgetField`（`reasoning_budget_tokens` / `thinking_budget` / `none`）发送。
+- `effortControl === false`：仍发所选 effort 名并保持 thinking，只省略 budget 帽；选 `off` 则禁用 thinking；auxiliary 始终强制 thinking off，有工具时 `tool_choice: 'none'`。
+- 流式/非流式同路；tool-roster 变更变为事实性 system note `Removed: …` / `Added: …`；developer text 原样保留；控制 token 字符串被清洗；assistant image 拒绝。
+- usage 映射 `completion_tokens_details.reasoning_tokens` 到 reasoningTokens；compaction 请求 `max_tokens = max(options.maxTokens, config.maxTokens)`。
 
-1. dialect 构建：双方言 × {off, low, xhigh} 快照（含 enable_thinking:false 路径）
-2. stream：mock server 覆盖 text-only / tool_calls 流 / usage(含 reasoning_tokens) /
-   `length`→max-tokens / 非 2xx / 非 JSON frame / 图片块 / abort 透传
-3. compaction：trim 三 knob（含 0 禁用）、reasoning-off 断言、frameSummary 输出
-4. 挂载：patch 文件解析 + 行结构断言
-5. 集成（M4，真机）：NInfer 线长会话 → compaction 触发 → checkpoint 无 thinking
-   标签 + budget 逐请求生效证据（服务端日志）
+## 6. Compaction backend
 
-## 9. 里程碑
+`QwenLocalCompaction extends BasicCompactionEngine`；构造时保存未改动的 row baseConfig。
 
-| M | 内容 | 出口 |
-|---|---|---|
-| M0 | 缝验证 spike：① preset isolated compaction group 的 patch 语义（`id: compaction-basic` 行是否同时命中 isolated 组实例，Vali-D 8192 坑）② alpha.3 profile 装 rc.2-钉定插件的兼容性 | 结论 + 必要时挂载语法调整 |
-| M1 | provider MVP：text + 双方言 effort/budget + 错误表 + 测试 | 真机 NInfer 一轮对话 |
-| M2 | vision + tools round-trip + usage.reasoning_tokens + 测试补齐 | 真机带图 + 带工具轮 |
-| M3 | compaction subclass + 挂载 + 测试 | 真机 /compact 手动触发成功 |
-| M4 | 长会话压力：thinking 大帽下自动 compaction 通过 | 会话继续、checkpoint 干净 |
-| M5 | README/keywords/发布（GitHub 仓 + npm 可选）+ discussion 3465 补评论 | 朋友 `dsh plugin add` 一条命令 |
+- `compactIfNeeded(agent, trigger, signal)` 每次从 base 重建配置。触发来源优先级：显式 `compactTriggerAuto:true` → auto token（按该 profile 的 W/O 算）；手动 `compactTriggerTokens>0`（Math.min 到 `W-O-G` 安全帽）；旧 `compactThresholdPct` 50..99（行为不变）；否则隐式 auto。所得比值 `T/W` 作为全局 thresholdRatio，`wallGuardTokens` 作为 headroomTokens；再为每个 custom profile 生成 exact `{provider, model:id, thresholdRatio, headroomTokens, maxTokens}` 的 `modelPolicies`。custom profile 的窗口/输出帽/触发 token 独立；默认 profile 作未匹配 route 的 fallback。
+- wall guard `max(1024, min(output/4, (window-output)/4))`；fallback 10000。
+- `summarize(input, agent, signal)`：按目标 profile 选 trim knobs 与 window geometry；推导 cap `min(window - prefill - 2048, max(floor, capRatio × prefill))`，`floor = max(row maxTokens, profile.maxTokens)`；无解在调用前带几何数字拒绝；custom target 的精确 policy maxTokens 写本次 cap，默认目标写全局 cap；trim 图片/reasoning/tool 输出后调用 stock `super.summarize()`，引擎负责 replay 与 checkpoint。
+- 触发点 UI：absolute token，不再有百分比滑杆或 token 输入框。`?` 写明 auto 预留 = max(15%W, 最高16k且小窗口按25%缩小的下限, O+G)，手动滑杆范围 1..W−O−G，右侧值为滑杆上限。始终显示一行紧凑只读状态 `{pct}% · ~{T} / {W}`（如 `85% · ~891.3K / 1M`；不足 1M 用 K，达到或超过 1M 改用 M，`1048576→1M`、`2097152→2.1M`）。auto 模式不显示上限；标题右侧无文字标签的开关打开后，token 滑杆可调，状态实时反映滑杆（`compactTokenStatus`），并在同一行右侧显示 `滑杆上限 {max} tokens`（`W-O-G`）；滑杆右侧不再单放百分比。范围 `1..W-O-G`，状态显示用 `trigger.js` 的近似 K/M 格式。保存门：auto `T<=0`/`O+G>=W` 红字；手动超 `W-O-G` 红字；`T<50%W` 只黄条允许保存。字段不做任何自动重写/联动。
+- preset 声明的 backend 行 `maxTokens: 24576`、`headroomTokens: 0`；实际 cap/guard 每轮由 backend 推导。
+- 摘要帽测试覆盖窗口几何、预算护栏、NInfer 实际事故、per-profile policies 与 cap 推导。
 
-## 10. 风险 / 开放项
+## 7. 设置页 UI
 
-1. **isolated compaction group**（最高风险）：standard preset 的 isolated 组若不受
-   顶层 patch 行控制 → 挂载语法需按组定位（M0 定死）。
-2. GUI 内置 effort picker 不显示（插件线 composer 无 effort 选项）→ 插件配置
-   默认值兜底；要 picker 就还是走现网 pi-ai 补丁链（两条线可并存）。
-3. 我们生产线迁移：插件与 pi-ai 链并存，迁移 = 后续 GO（不阻塞发布）。
-4. dsh-dcp 生态位重叠：它是"零 LLM 确定性压缩"（不同卖点），我们在 README
-   写明差异（我们要语义摘要 + 本地 thinking 模型场景）。
-5. llama 线 `reasoning_tokens` usage 依赖 llama.cpp 服务端补丁（我们的 7 文件
-   补丁）。无补丁时 usage 缺字段，插件容错（不报错，GUI 无逐轮 thinking 数）。
+官方 Models 页配方：
 
-## 11. M6：设置 tab（配置全进 UI，2026-09）
+- 页面 gap 24、max-width 720；header gap 4，title 16/24 500，intro 14/22 tertiary；成功提示 12/18 success；列表卡片 border 0.5px settings-card-stroke + radius-lg + transparent；编辑态 `.qol-editor` 用官方 `--dsw-alias-bg-module-platform` 灰底 + radius-lg + 14/16 padding（无边框）；字段 label 12/18 500 secondary；hints 12/18 tertiary。
+- 页面语言跟随 `locale` 部分（zh/en）。
 
-> **[部分被 §13 取代]** rc.2 移除了 `SettingsProvider.installSection` 与
-> `settings.get(ns)` 活读缝：设置存储迁到 profile 插件配置（Cordis patch +
-> volatile 热提交），backend 经 entry-fiber 模块镜像读活配置。本节保留作 0.1.x 史。
+列表页：
 
-用户诉求：设置里新一个 tab：**选 llama or ninfer** + 全参数表单（effort 预算 =
-"reasoning effort 单独的 cap" + compaction 旋钮 + baseURL/model 等）。参考
-样板 = dsh-ads（外部插件 client 半区 + settings.section 槽）。源码验证后的缝：
+- 默认 profile 卡（默认标签，不可删除）+ custom profile 卡；卡片只显示 `displayName || model || id` 标题、baseURL 节点、编辑；custom 还有删除（确认行内显示）。
+- 底部虚线整行 `+ 添加本地配置`；按钮用 `newProfileDraft()`：起步 llamacpp 方言、`effortField: 'top'`、`budgetField: 'reasoning_budget_tokens'`、factory starter 几何/预算、预算帽开、映射自动。
+- 保存 custom：`{profiles: {[id]: toProfileRecord(draft, compactPct)}}`；默认保存：`toSavePatch(draft, compactPct)` 写顶层并清 `line`。保存成功回列表显示成功提示。
+- 删除 custom：`ctx.remote.settings.mutate('qwen38', [{op:'unset', path:['profiles', id]}], revision)`；冲突/失败显示错误，成功刷新列表。
+- 冲突（settings-conflict）按既有协议丢弃编辑并重新 load；默认-model 行同步只对默认 profile 的顶层 model 变化生效，custom save 不触碰 `agent-default-model`。
 
-| 半区 | 缝 | 做法 |
-|---|---|---|
-| 宿主 | `SettingsProvider.installSection(owner, ns, schema, entry, {setSource, onChange, validate?})`（settings/src/index.ts L472，llm-pi-ai L296-310 同款惯用法） | `apply()` 内 `ctx.inject` 后注册 ns `qwen38-local-qol`；schema = schemastery 对象（字段名与 `resolveConfig` 输出一一对应，默认值镜像生产线；partial 自动填默认、未知键透传、错类型拒）；entry/base = **全量 resolved 行**（detach fallback 原样使用，必须含全字段）；跨字段校验（dialect / defaultEffort∈off+预算键 / summarize 旋钮）走 `validate`，写入时 fail-loud |
-| 宿主 | adapter / compaction 活读 | `QwenLocalAdapter` 构造收**配置源 thunk**（`#config` 变 private getter，6 个读取点零改动）；`QwenLocalCompaction.summarize` 每次调用 `this.ctx.get('settings').get(NS)` 活读 `summarize` 块（无 ns 时落 env 链）。**不重注册**（route id 永不变，比 pi-ai 的动态重注册路径简单）→ 保存即下一请求生效，无需重启 |
-| 浏览器 | `settings.section` 槽（ui-settings contract：owner 只给 `close`，数据自携） | `./client` 导出（raw ESM 无 JSX，settings.section 槽 + dsh.client manifest 自动发现，**不需要 web-app cordis 行**）；locale 注入 hook（zh/en 双字典，label 随 locale 重注册）。**bundle 格式坑（2026-09 真机坐实）**：web loader（client/modules Node 半区）把 `./client` 文件的**字节原样当 classic script 执行**，靠文件自己调 `window.__ModuleLoader__.load({ id, factory: require => {...} })` 注册；顶层 `import`/`export` 是 syntax error（dsh-ads 的 tsdown clientBundle 就是此格式）→ 我们的 raw ESM 必须经 esbuild（CJS、react external）+ load() 包装成 `lib/client.js`（scripts/build-client.mjs，产物提交，改 src/client.js 后 `pnpm run build:client`） |
-| 浏览器 | 读写 | `ctx.remote.settings.describe()` 读 ns view（value+revision）；`update(ns, patch, revision)` 乐观写（响应 = 新 view，fold 回本地）；`settings/conflict` → 重新 describe + 提示；页内展示 revision |
+编辑卡：
 
-schema 字段 = 配置表全量（dialect/baseURL/model/displayName/apiKey/contextWindow/
-maxTokens/thinkingBudgets{low,medium,xhigh}/defaultEffort/thinkingLevelMap/includeUsage/
-summarize{images,keepTurns,toolChars}）。优先级：tab（user 层）> 行/env > 内置默认；
-无 settings provider（headless）时行为与 M5 完全一致。测试：settings-section 12
-（schema 默认/校验）+ client 4（注册/load/save/conflict）+ plugin 活读 1（改源 →
-下一 wire body 变）。
+- 主字段：`服务器地址`、`模型`（模型 id 同时作卡片/选择器名，保存清 `displayName`）；`baseURL` 非空路径不以 `/v1` 结尾时显示黄色非阻断提醒（`baseURLMissingV1`，保存仍允许）。
+- 折叠的 `高级设置` 里：
+  - API 密钥（密码输入 + 眼睛按钮；留空回退 env）。
+  - 上下文窗口 + 输出上限 two-col。
+  - `思考预算上限`（config key `effortControl`）开关，label/help 解释只控制 budget 帽；ON 时显示思考预算内联区（4 列 Field：low/medium/high/max），OFF 时隐藏预算并显示一句 output-cap 提示，手动映射仍保留。
+  - 手动 Effort 映射内联区：开关标签 `手动指定发送名 / Set sent names manually`；无可见 legend，上排/下排解释只在 `?` tooltip；四档对齐输入中未改名的档位用 grey placeholder 显示自己的原名 `low / medium / high / max`，模型提示只预填真正改名的档位（同名映射留空）；预算仍取所选档位。
+  - 压缩触发点：一行只读状态 `85% · ~891.3K / 1M`（`.qol-triggerStatusText`）；标题右侧裸开关，无可见“手动”标签；auto 时仅此状态，不显示上限；打开后仅 `.qol-slider` token 滑杆，状态随拇指实时更新，并在同一行右侧显示 `滑杆上限 N tokens`（`.qol-triggerMaxNote`）；无数字输入框、无滑杆右侧百分比。早压缩黄条在下方。
+  - 摘要保留图片 switch；保留最近几轮思考（`?` 说明只裁摘要 prefill 的 thinking，回答/工具调用不动，0 全剥）/ 工具结果字数帽 two-col。错误留在灰卡内 footer 上方。
+- 底部操作栏：官方 Models 风格 sticky `.qol-footer`（在灰卡内底部、margin 0 -16 -14、padding 12 16、border-top 0.5 border-l2、背景 module-platform）；左侧 `Button variant="outline"` Cancel（回列表丢草稿），右侧 `Button variant="primary"` Save（提交后回列表显示保存提示），两者 busy 时禁用。无顶部返回链接。
+- 列表行操作：Edit 用官方 28px 描边紧凑按钮 `.qol-rowButton .qol-rowSecondary`（border-l3，hover interactive-bg-hover-solid）；Delete 用 `.qol-rowButton .qol-rowDanger`（红字透明底，hover interactive-bg-hover-danger）；禁用 opacity .4。
 
-## 12. 发布态（release，v0.3.3 = 本 commit；M0-M6 全部落地后的现状注记）
+## 8. 迁移、升级与验证
 
-- **四线**：ninfer / llamacpp / tabbyapi / oMLX（§5 表即现网 wire）；新装默认
-  统一 `{131072, 16384}`（v0.3.1 starter，patch 行按服务端显式覆盖）；漏配档位回退 xhigh（thinking 开 = 永远带硬帽）。
-- **新装块只带两行锚点**（v0.3.2）：bundle `cordis.patch.yml` 仅 `dialect: llamacpp` + `baseURL:
-  http://localhost:8080/v1`，数值单一事实源 = config.js；四线缺省端口 8080/8081/8082/8083 互不撞车；
-  plugin.test 契约测试禁止 patch 再出现数值。
-- **preset 由 bundle patch 声明**（不再 boot 写盘：老 auto-apply 已退役）：qwen38
-  preset + `default: qwen38` 注册行都随 patch insert，升级同 id 自动接管；GUI 选 qwen38 preset。
-- **设置 tab（M6）已发布**：四线各自独立记忆（连接/窗口/预算/裁剪旋钮/**各自
-  apiKey**（掩码输入 + 显隐眼睛））；summarize 图片处理默认 strip（旋钮默认关 = 裁图）、按线存
-  值；热加载免重启；zh/en 双语。suite = 158 用例全绿。
-- **视觉容量守卫**：adapter 实现 `imageRequestPricing`（ninfer (W/32)×(H/32)+2、
-  llamacpp 钉 1536；ImageBlock 尺寸在 `attachment` 上、offloaded→0、缺维 ??1024，
-  NaN 修复 7d67f1a，alpha.3 token meter 无守卫调用下压死静默压缩的毒源）。
-- **公开露出**：discussion 3465 评论锚点 + plugin showcase #5390 活帖（release 内容
-  + 徽章行 + awesome-dsh-plugin 深链）+ README 双徽章矩阵（awesome/dsh-plugin.org/
-  MIT + dsh.so risk&install×2）+ topics 五件（dsh-plugin/deepseek-harness/qwen/
-  llama-cpp/local-llm）。
-- **遗留**（与 §10 一致）：GUI 内置 effort picker 不显示插件线（composer 无选项，
-  配置默认值兜底）；TabbyAPI/oMLX 线 vision token 计价未钉（请求正常，仅预检容量
-  投影缺失）；preset 缝 web-surface only（headless profile 仍走 core patch 路线）。
-
-## 13. v0.3.x 发布态（DSH 0.2.0-rc.2 适配，2026-09-30）
-
-- **兼容声明**：tested = 0.2.0-rc.2 与 0.2.1-alpha.1/alpha.2/rc.2 与 0.2.2-alpha.2（生产，v0.3.3 起；10-18 生产宿主升 `dsh-v0.2.1-rc.2`，10-30 升 `dsh-v0.2.2-alpha.2`，preset/设置 tab/活动线三缝生产实跑，压缩后端首触发待自然观察）；0.1.7-alpha.1..0.2.0-rc.1 = 同缝批次应可用未实测；
-  ≤0.1.6-alpha.2 钉 v0.2.0。peer 钉 `^0.2.0-rc.2`；main 面向 0.2.2 名册线（v0.3.4 起）。
-  **0.2.1-alpha.1 起上游移除内置 `{{cwd}}` 提示词变量**（upgrade guide：working-directory），preset persona suffix
-  曾手写该变量 → alpha 宿主上每轮请求组装 fail-closed（"unknown prompt variable"，生产实炸）；v0.3.3 删 suffix
-  （目录由宿主 working-directory 服务作为 user context 注入，手写子句既炸又冗余），plugin.test 加"仅允许
-  provider/model 白名单变量"结构守卫。教训：宿主兼容核查 = 接口缝 diff **+ 本包文案对照上游 upgrade guide 的变量/键移除**，只看接口会漏。
-- **v0.3.4（0.2.2-alpha.2 适配，2026-10-30）**：上游 4df09d37d5（首个含该提交的宿主 tag = `dsh-v0.2.2-alpha.2`）把 `list_agents` 并入 `tool-subagent-control` 主插件并删除 `./list-agents` 子路径导出（官方 standard 名册同步删行）；v0.3.3 的 qwen38 preset 仍引用该导出，条目 never started，preset 整体挂载被拒（registry default=qwen38 时新建会话全炸）。v0.3.4 删该行，并把 tool-subagent 已移除的 `backgroundMode`/`modelSelectionSettings` 键换成现行的 `modelSelection` + `modelDiscovery`（旧键被 schema 静默过滤，症状 = 丢失逐子模型选择与 `list_subagent_models`）。教训：宿主升级除接口缝 diff 外必须对照上游 preset 名册与工具 Config 键变更（工具打包重构对第三方 preset 是 breaking，与 `{{cwd}}` 事故同类）；plugin.test 已加退役导出/键结构守卫。
-- **v0.3.5（插件图标，2026-10-31）**：`assets/icon.png`（256×256 PNG）+ package.json `icon` 字段；宿主 `app-boot/package-meta.ts` 读取规则 = 包内相对路径、SVG/PNG/JPEG/WebP、≤256KB，插件管理页与市场卡片展示。设计 = Qwen 官方花形 94% 占幅 + 中调靛蓝渐变（#7C86FF→#3D4BE8）、透明底无底板无角标，深浅主题对比全靠自发光中调图形（对齐官方插件 artwork 规范）；白色线稿源自 qwen-dark-white 压平版亮度→alpha 提取再着色。
-- **v0.3.5（状态行检测修复，2026-10-31）**：设置 tab 的"生效默认预设"原先从 `settings.describe()` 全清单里翻 `agent-preset-registry` 行（`selectedDefault ?? default`），该 ns 缺席时兜底链落到插件自家 Config 的 `compaction.defaultPreset`（出厂值恰为 'standard'），把"没读到"冒充成"默认是 standard"，误报 qwen38 未生效（外部实测：Agent 预设页徽标明明挂着 qwen38，设置行亮黄警告；qwen38 实际正常）。修复 = 改读 `ctx.remote.agentPresets.list()` 的 `isDefault` 行（与预设页徽标、新会话解析同一公式 `selectedDefault ?? default`，宿主 `agent-preset-registry` `defaultId` getter 同源）；roster 不可读或无 default 行 = unknown 态：状态行中性文案（"以 Agent 预设页徽标为准"）、圆点灰，本地配置值不再冒充生效默认。+3 用例。教训：状态检测必须读与行为同源的权威面，读取兜底严禁填一个可能语义相反的值。
-- **v0.3.6（状态行 remote 服务读取姿势修正，2026-11-04）**：v0.3.5 的 `ctx.remote.agentPresets.list()` 在两台真实宿主（0.2.2-alpha.2 与 alpha.3）上都拿不到服务，状态行恒 unknown。根因 = Cordis scoped ctx：插件 `inject` 未声明的服务从其 ctx 上被剥掉（`ctx.remote.agentPresets` undefined，TypeError 被空 catch 吞成 unknown 态）；官方预设页是静态半区、ctx 在 root，同一个 `list()` 它能用。修法 = 可选服务改走严格 `ctx.get('remote.agentPresets')`（bypass scoped proxy 直读全局服务表、缺席返回 undefined；宿主 packages/AGENTS.md 同款配方），不加进 `inject`（声明一个未注册服务 = fiber 永久 PENDING、插件整体不装载）。+1 用例（get 命中 → roster 解析；get 缺席 → unknown）。教训两条：第三方 client 插件读任何非声明服务一律 `ctx.get`；空 catch 会把 proxy 剥离伪装成业务态，catch 至少注释点名吞的是什么。
-- **v0.3.7（自适应摘要帽 + 正文空间护栏，2026-11-06）**：触发事故 = 外部 90000 窗口/15000 输出帽/75% 触发的线恒失败「summarization truncated at the token cap」：trim 后 prefill 40~55K，该模型 checkpoint ≈0.6×输入 → 需 24~33K > 行 maxTokens 24576（summarize 配置钉值），单一帽改大又撞 n_ctx 墙（55K+52K>90K）。实现 = `summarize()` 三层：`estimatePrefillTokens`（prepare.js，字符/3 保守估 + tools JSON + 图片按钉价 1536）估 P；`cap = min(max(floor, ceil(capRatio×P)), window − P − 2048)`，floor = max(行 maxTokens, 线帽)（即 v0.3.6 前 wire 的 max() 抬升，保持为下限）；两头装不下 → 调用前抛带几何数字的错误（不再白跑 20 分钟 finish=length）；无几何 → 钉值原样。`capRatio` 新旋钮（默认 0.75，env `DSH_QWEN38_SUMMARIZE_CAP_RATIO`，schema 顶/线两级，0.1~2 校验，不进表单）。护栏升级：`budget + 8192 ≤ cap`（TEXT_RESERVE_TOKENS，服务端 validateSection 与 client 保存门、滑杆 room 三处同源），各档正文空间（cap−budget）在预算输入下方只读展示；滑杆联动 cap 的 red 底线同幅上调（80% 生产几何恰过线：41943 ≥ 40960）。被否方案（backlog 带建造条件）：B 件 effort 联动声明帽（核算 = 触发式 reserved = 请求自身声明的线帽而非 summarize 钉值，两台真实线均 ratio-bound，收益为 0；业界 Anthropic/OpenAI/Codex/官方 DSH 全部静态最坏帽 + thinking 独立预算，Anthropic 对 budget≥max 直接 API 报错 = 本护栏姿势）；分块 map-reduce 压缩（建造条件 = 真实配置降触发点后仍撞 early-exit）。+10 用例（估测器、capRatio 解析、cap 推导三例、early-refuse、无几何原样、capRatio 边界校验、capSync 新底线）。教训：reservedCompletionTokens 读的是 header 请求自身的 maxTokens，凭印象套数字做容量核算必须先回读公式（本轮曾把 24576 误当 reserved 得出相反结论）。
-- **v0.3.8（保存与守卫按活动线切分，2026-11-08）**：触发事故 = v0.3.7 的新护栏拦住自家存量：NInfer 线存量 16384/20971 违规（16384+8192>20971）→ 四个 tab 的任何保存全被拒，用户把 NInfer 页数字修到合规也存不下。三层 bug 定位：① 保存门全节连坐（任何线违规拦所有保存）；② 拒绝文案不点名（服务端文案点名，客户端没抄）；③ 最隐蔽：门评的是 `draft.lines` 加载时的存盘副本（编辑只进顶层字段、切线只搬运，副本永不更新），修好当前线自身也被它的旧副本自阻塞。前置事实核查 = 宿主 settings `update = mergeLayers(当前值, patch)` 深合并 + revision 乐观锁（packages/settings/settings/src/index.ts；官方预设页只发单叶子），稀疏补丁保存有宿主级支持。实现五件：保存门改评 **next-state**（`findBudgetCapViolation(cap, budgetPairsOf(draft))` 评将要写入的顶层数字，即活动线镜像）；服务端联检按 `value.dialect` 限定顶层+活动线（非活动线保留全部结构校验，坏值允许存在 = 严格校验推迟到激活，激活即被同一规则拦回）；dialect 选择行给违规线挂红点（`findLineViolations`：活动线按 live 数字、parked 线按存盘记录，悬停点名）；保存只发顶层+活动线的稀疏补丁；拒绝文案点名线/字段/数字（`budgetCapLine`），guard 类报错（含滑杆 squeeze、数字/百分比校验）随任意编辑与切线清除（`guardError` 与 remote/conflict 类错误分流）。语义变化（有意）：非活动线坏值从"整节拒绝落盘"改为"允许存在 + 红点标记"，配置文件可暂含坏线 = per-tab 独立性的代价。+2 用例（守卫纯函数：点名/边界相等通过/检查顺序/坏输入跳过；`findLineViolations`：活动线按 live、parked 按存盘、切线搬移判定）。教训：保存门必须评"将要写入的 next-state"，评"加载时的副本"必然随编辑漂移出假阳性；以及发布前自己先用真实存量数据过一遍新护栏（NInfer 的 16384/20971 从 v0.3.7 起就是自家 bundle 之外的第一具尸体）。
-- **preset 全声明化**：`presets/qwen38.patch.yml`（bundle patch list 第二件）声明完整 roster、
-  卡片文案（rc.2 单串双语 "A / B"）、registry default。setup.js/`~/.dsh/.agent-presets` 生成链退役
-  （v0.2.0 用户升级后旧目录惰性无害，可删）。
-- **设置存储迁移**：真身 = profile 插件配置（Cordis patch + volatile 热提交）；client 读写
-  `ctx.remote.settings.describe()/update(ns='qwen38'/*profile entry id*/, patch, revision)`；
-  apply(ctx,config) 收到的是每个 .volatile() 叶子包成的 cosmokit 只读引用（plainConfig 解包）。
-- **compaction 活读修复（v0.3.0 核心 fix）**：rc.2 的 SettingsForms 无 `get(ns)`，旧缝读恒
-  undefined → 滑杆/trim 旋钮曾静默失效。修复 = entry-fiber apply() 把活 config 引用发布到
-  backend 模块镜像（dispose 以引用相等守卫清理），settingsSection() = 镜像优先（每读 plainConfig
-  解 volatile）→ legacy get(NS) → env。教训：rc.2 起插件配置只经 profile 条目 id，不按包 NS。
-- **触发公式（滑杆=真实触发比例，帽双向联动）**：引擎判定 `floor(min(window×thresholdRatio, window − reserved − headroomTokens))`；
-  qwen38 preset 行 `headroomTokens: 0`（stock 65536 会 clamp 触发点），backend 每轮评估覆盖为**线性墙护** `guard(O) = max(1024, min(O/4, (W−O)/4))`
-  （O=W 输出帽；guard 是帽的安全 wiggle——帽大 guard 大、小窗帽被同步压小 guard 自动小，(W−O)/4 夹保证窄线/畸形配置触发点 ≥ ¾ 预算引擎永不抛错；
-  1024 地板只护极小帽），ratio 直接 = `pct/100`（滑杆就是触发比例）。要让 `pct×W` 精确落地，须 `O + guard(O) = W×(100−pct)/100`，
-  即 `O = floor(W×(100−pct)/125)`——**滑杆 onChange 双向写 maxTokens 到这个同步帽**，两分支恰好相交，**每一格都精确等于 pct%×W**：
-  262K 线 50→帽 104,857/触发 131,072；80→41,943/209,715；83→35,651/217,582（=83.0%）。开环控制:判定尺子=上次请求 meter,
-  guard=判定后增长(工具结果+注入,实测最坏单步 ~23K)的补偿带；pct 越高 guard 越小，超长单步偶触墙时宿主的 context-overflow
-  重触发兜底。滑杆 `compactThresholdPct` UI 固定 50..90（schema 50..99 向后兼容），热生效每 step。
-   **pct 随线**（v0.3.2）：`lines.<线>.compactThresholdPct` 可选字段（无 schema 默认，缺省 = 继承顶层），tab 保存写活动线的
-   `lines` 块并把活动线值 mirror 到顶层（backend 只读顶层 leaf，零改动）；旧单值 profile 升级后各线先继承顶层旧值、行为不变，
-   哪条线拖过滑杆才 park 自己的数。
-- **帽联动的红 checker + budget<cap 校验**：同步帽若 < thinking 预算所需 room（`max(thinkingBudgets)+2048`，思考与回答共用帽），
-  该触发点在此几何**根本落不了地**：cap park 在 room、状态区红 checker 点名所需帽值、**保存被拒**，直到调低预算或把滑杆调低。
-  262K 线 xhigh 32768（room 34,816）：pct ≤83 全绿；84 起红（neededCap 33,554），park 34,816 → 有效触发 218,624（83.4%）。
-  校验 fail-closed：`validateSection` 在写入即拒（顶层 + 每线：每个 thinkingBudgets 档与 defaultThinkingBudget 必须严格 <
-  该线 maxTokens；每线 `compactThresholdPct` 若存在必须整数 50..99；trim 两旋钮 keepTurns/toolChars 为**非负**整数，0 = 关
-  是该字段的文档化模式），client 保存路径同规则报错（budgetCapLine 点名文案；v0.3.8 起联检作用域 = 顶层+活动线；数字门与之对齐：几何与预算要求正、trim 旋钮允许 0，
-  issue #4 的 tab 单边锁死已修）。既有生产 patch 全部通过（最紧 ninfer default 57344 < 65536），升级不破。
-   `defaultThinkingBudget` = 服务端 thinking 上限的**申报值**（不发 wire；room 与校验读它）。仅 ninfer 线在设置页渲染该格
-   （ninfer 无视逐请求预算，真实值只在启动参数里，申报是唯一真相渠道）；其他线三档表全覆盖，字段不渲染、保留存储兼容。
-- **wire**：rc.2 一等 ToolResultMessage（role:'tool'）投影 + 摘要区 tool 消息上限 + control-token
-  全角 scrub（strata #150 类事故上游已在 0.1.27 修复，scrub 保留护其余引擎）。
-- **定案不做 wire 400 自愈**：上下文 400 的文案每引擎不同（strata `prompt (N tokens) + max tokens (M)
-  exceeds the context (C)`、llama.cpp/NInfer/TabbyAPI/oMLX 各自另一套），解析错误文本不可靠；guard
-  已在触发层掐死越墙路径，真越墙时宿主的 context-overflow 重触发（引擎无关）兜底。
-- **待办候选（v0.3.x）**：guard 系数 1/4 常数的实测校准（读宿主每步注入量，替代拍定系数）；0.1.7-alpha 线实测升格兼容行 + dsh.so 矩阵刷新；
-  GUI 编辑 patch-declared preset 的存储落点待测。
+- preset id 迁移脚本处理 concatenated zstd frames，结构扫描后备份原文件，只改 session header 的 `agentPreset` 和 `agent-preset/selected` 事件里的旧 `qwen38`，round-trip 校验，幂等。
+- 兼容：DSH 0.3.0-rc.2+ 用 v0.4.0；0.2.2-alpha.2..rc.5 用 v0.3.10；更老宿主用 v0.2.0。旧 profile 配置（顶层 + lines）解析兼容，旧会话通过迁移脚本恢复。
+- 测试：`node --test "test/**/*.test.js"` 覆盖 config/env/legacy、wire 各 dialect/effort/budget、adapter 路由/探测/重试/流协议、backend policies/trim/cap、client 校验/映射/profile API/配置落盘、built bundle smoke、preset 名册与迁移脚本。
+- v0.4 实测（2026-12-17）：`node --test "test/**/*.test.js"` 199/199 通过，`build-client` smoke 通过；真实 HTTP mock server 验证 custom profile 的 wire URL/model/effort/budget；真实 3090 UI 验证 Add/Edit/Delete、卡片/选择器显示与 composer 切换、auto/manual token 触发与状态行（~K/百分比）、早压缩黄条与越界拒绝保存。

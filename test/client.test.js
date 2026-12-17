@@ -5,11 +5,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as client from '../src/client.js'
+import * as trigger from '../src/trigger.js'
+
+/** Deep-merge plain patches like the host settings store (undefined values skipped). */
+function mergePatch(base, patch) {
+  if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) return structuredClone(patch)
+  if (base === null || typeof base !== 'object' || Array.isArray(base)) {
+    return Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined).map(([key, value]) => [key, structuredClone(value)]))
+  }
+  const out = { ...base }
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue
+    out[key] = mergePatch(base[key], value)
+  }
+  return out
+}
 
 /** A fake client ctx with a settings Remote and a slots surface. */
 function fakeCtx(overrides = {}) {
   const describeCalls = []
   const updateCalls = []
+  const mutateCalls = []
   const state = {
     namespaces: [{
       ns: 'qwen38',
@@ -28,6 +44,7 @@ function fakeCtx(overrides = {}) {
         includeUsage: true,
         summarize: { images: 'strip', keepTurns: 5, toolChars: 2000 },
         compaction: { presetGenerated: true, defaultPreset: 'qwen38' },
+        ...(overrides.profiles !== undefined ? { profiles: overrides.profiles } : {}),
       },
     }, {
       ns: 'agent-preset-registry',
@@ -51,110 +68,45 @@ function fakeCtx(overrides = {}) {
           if (overrides.conflictNext && revision !== target.revision) {
             return { ok: false, error: { code: 'settings-conflict', message: 'stale revision' } }
           }
-          state.namespaces[index] = { ...target, revision: target.revision + 1, value: { ...target.value, ...patch } }
+          state.namespaces[index] = { ...target, revision: target.revision + 1, value: mergePatch(target.value, patch) }
+          return { ok: true, value: state.namespaces[index] }
+        },
+        mutate: async (ns, ops, revision) => {
+          mutateCalls.push({ ns, ops, revision })
+          const index = state.namespaces.findIndex((entry) => entry.ns === ns)
+          const target = state.namespaces[index]
+          if (overrides.conflictNext && revision !== target.revision) {
+            return { ok: false, error: { code: 'settings-conflict', message: 'stale revision' } }
+          }
+          const next = structuredClone(target.value)
+          for (const op of ops) {
+            const path = [...op.path]
+            if (op.op === 'unset') {
+              let parent = next
+              for (let i = 0; i < path.length - 1 && parent && typeof parent === 'object'; i++) parent = parent[path[i]]
+              if (parent && typeof parent === 'object') delete parent[path[path.length - 1]]
+            } else if (op.op === 'set') {
+              let parent = next
+              for (let i = 0; i < path.length - 1; i++) {
+                if (parent[path[i]] === null || typeof parent[path[i]] !== 'object') parent[path[i]] = {}
+                parent = parent[path[i]]
+              }
+              parent[path[path.length - 1]] = structuredClone(op.value)
+            }
+          }
+          state.namespaces[index] = { ...target, revision: target.revision + 1, value: next }
           return { ok: true, value: state.namespaces[index] }
         },
       },
-      agentPresets: {
-        list: async () => (overrides.roster !== undefined ? overrides.roster : {
-          ok: true,
-          value: { presets: [{ id: 'standard', isDefault: true }, { id: 'qwen38', isDefault: false }] },
-        }),
-      },
     },
   }
-  // The scoped-proxy semantics the load face relies on: dotted services resolve
-  // only through the strict get, and an unknown service answers undefined.
-  ctx.get = (service) => (service === 'remote.agentPresets' ? ctx.remote.agentPresets : undefined)
-  return { ctx, describeCalls, updateCalls, state, registrations: { list: [] } }
+  return { ctx, describeCalls, updateCalls, mutateCalls, state, registrations: { list: [] } }
 }
 
 test('client contract: named exports for the function-plugin loader', () => {
-  assert.equal(client.name, 'qwen38-local-qol')
+  assert.equal(client.name, 'local-qol')
   assert.deepEqual(client.inject, ['slots', 'locale', 'remote', 'remote.settings'])
   assert.equal(typeof client.apply, 'function')
-  assert.equal(typeof client.compactionStatusCopy, 'function')
-  assert.equal(typeof client.compactionStatusState, 'function')
-})
-
-test('compactionStatusCopy: the three wiring states', () => {
-  const t = {
-    compactionNotSet: 'not-set',
-    compactionActive: 'active',
-    compactionAvailable: 'available: {default}',
-  }
-  assert.equal(client.compactionStatusCopy(undefined, t), 'not-set')
-  assert.equal(client.compactionStatusCopy({ presetGenerated: false, defaultPreset: 'standard' }, t), 'not-set')
-  assert.equal(client.compactionStatusCopy({ presetGenerated: true, defaultPreset: 'qwen38' }, t), 'active')
-  assert.equal(client.compactionStatusCopy({ presetGenerated: true, defaultPreset: 'standard' }, t), 'available: standard')
-})
-
-test('compactionStatusState: done active, warning available, idle not set up', () => {
-  assert.equal(client.compactionStatusState(undefined), 'idle')
-  assert.equal(client.compactionStatusState({ presetGenerated: false, defaultPreset: 'standard' }), 'idle')
-  assert.equal(client.compactionStatusState({ presetGenerated: true, defaultPreset: 'qwen38' }), 'done')
-  assert.equal(client.compactionStatusState({ presetGenerated: true, defaultPreset: 'standard' }), 'warning')
-})
-
-test('client: the load face reports the agent-presets default for the status actions', async () => {
-  const { ctx } = fakeCtx()
-  let captured = null
-  ctx.slots.register = (option) => { captured = option.inject() }
-  client.apply(ctx)
-  const loaded = await captured.load()
-  assert.equal(loaded.ok, true)
-  assert.deepEqual(loaded.agentPresets, { defaultPreset: 'standard' })
-})
-
-test('client: the effective default comes from the roster isDefault row', async () => {
-  const { ctx } = fakeCtx({ roster: { ok: true, value: { presets: [{ id: 'standard', isDefault: false }, { id: 'qwen38', isDefault: true }] } } })
-  let captured = null
-  ctx.slots.register = (option) => { captured = option.inject() }
-  client.apply(ctx)
-  const loaded = await captured.load()
-  assert.deepEqual(loaded.agentPresets, { defaultPreset: 'qwen38' })
-})
-
-test('client: a refused or ownerless roster reads as unknown, never a fabricated preset', async () => {
-  for (const roster of [
-    { ok: false, error: { code: 'gateway/invocation-unavailable', message: 'no service' } },
-    { ok: true, value: { presets: [{ id: 'standard', isDefault: false }] } },
-  ]) {
-    const { ctx } = fakeCtx({ roster })
-    let captured = null
-    ctx.slots.register = (option) => { captured = option.inject() }
-    client.apply(ctx)
-    const loaded = await captured.load()
-    assert.equal(loaded.ok, true)
-    assert.equal(loaded.agentPresets?.defaultPreset ?? null, null)
-  }
-})
-
-test('client: an unknown effective default renders neutral copy and a grey dot', () => {
-  const t = { compactionNotSet: 'not-set', compactionActive: 'active', compactionAvailable: 'available: {default}', compactionUnknown: 'unknown' }
-  assert.equal(client.compactionStatusCopy({ presetGenerated: true, defaultPreset: null }, t), 'unknown')
-  assert.equal(client.compactionStatusCopy({ presetGenerated: true }, t), 'unknown')
-  assert.equal(client.compactionStatusState({ presetGenerated: true, defaultPreset: null }), 'idle')
-})
-
-test('client: the roster is read through the strict get, an absent service stays unknown', async () => {
-  // The scoped proxy hides services the plugin did not declare, so the load
-  // face resolves the roster through the strict get.
-  const found = fakeCtx()
-  let captured = null
-  found.ctx.slots.register = (option) => { captured = option.inject() }
-  client.apply(found.ctx)
-  const viaGet = await captured.load()
-  assert.deepEqual(viaGet.agentPresets, { defaultPreset: 'standard' })
-  // With no service in the global store, the same read lands in the unknown state.
-  const absent = fakeCtx()
-  absent.ctx.get = () => undefined
-  let capturedAbsent = null
-  absent.ctx.slots.register = (option) => { capturedAbsent = option.inject() }
-  client.apply(absent.ctx)
-  const viaAbsent = await capturedAbsent.load()
-  assert.equal(viaAbsent.ok, true)
-  assert.equal(viaAbsent.agentPresets, null)
 })
 
 test('client: registers one settings.section page with a localized label', () => {
@@ -168,30 +120,29 @@ test('client: registers one settings.section page with a localized label', () =>
   ctx.slots.register = (option, component) => { options.push(option); components.push(component) }
   client.apply(ctx)
   assert.equal(options.length, 1)
-  assert.equal(options[0].id, 'qwen38-local-qol')
-  assert.equal(options[0].label(), 'Qwen3.8 本地')
+  assert.equal(options[0].id, 'local-qol')
+  assert.equal(options[0].label(), '本地模型')
   assert.equal(typeof components[0], 'function')
   // The inject face carries the locale hooks and the data callbacks.
   const face = options[0].inject()
   assert.equal(face.hooks.locale, ctx.locale)
   assert.equal(typeof face.load, 'function')
   assert.equal(typeof face.save, 'function')
+  assert.equal(typeof face.remove, 'function')
 })
 
 test('draftNumberError: the trim knobs accept 0 (their documented off mode), geometry and budgets stay positive (issue #4)', () => {
-  const line = { contextWindow: '131072', maxTokens: '16384', low: '2048', medium: '4096', xhigh: '8192', defaultThinkingBudget: '8192', keepTurns: '5', toolChars: '2000' }
-  const draft = { contextWindow: '131072', maxTokens: '16384', low: '2048', medium: '4096', xhigh: '8192', defaultBudget: '8192', keepTurns: '5', toolChars: '2000', lines: { llamacpp: { ...line } } }
+  const line = { contextWindow: '131072', maxTokens: '16384', low: '2048', medium: '4096', high: '6144', xhigh: '8192', max: '8192', defaultThinkingBudget: '8192', keepTurns: '5', toolChars: '2000' }
+  const draft = { contextWindow: '131072', maxTokens: '16384', low: '2048', medium: '4096', high: '6144', xhigh: '8192', max: '8192', defaultBudget: '8192', keepTurns: '5', toolChars: '2000', lines: { llamacpp: { ...line } } }
   assert.equal(client.draftNumberError(draft), null)
   // Zero is a valid mode for both knobs (toolChars 0 = no cap, keepTurns 0 =
   // strip all reasoning): the backend implements both, the tab must not block.
   assert.equal(client.draftNumberError({ ...draft, toolChars: '0' }), null)
   assert.equal(client.draftNumberError({ ...draft, keepTurns: '0', toolChars: '0' }), null)
-  assert.equal(client.draftNumberError({ ...draft, lines: { llamacpp: { ...line, keepTurns: '0', toolChars: '0' } } }), null)
   // The positive fields keep their gate; the knobs get their own message.
   assert.equal(client.draftNumberError({ ...draft, contextWindow: '0' }), 'invalidNumber')
   assert.equal(client.draftNumberError({ ...draft, maxTokens: '' }), 'invalidNumber')
   assert.equal(client.draftNumberError({ ...draft, toolChars: '' }), 'invalidTrim')
-  assert.equal(client.draftNumberError({ ...draft, lines: { llamacpp: { ...line, keepTurns: 'x' } } }), 'invalidTrim')
 })
 
 test('client: the inject face loads the namespace view and writes with the held revision', async () => {
@@ -267,94 +218,67 @@ test('client: an already-matching default-model row is not rewritten (no-op writ
   assert.equal(updateCalls[0].ns, 'qwen38')
 })
 
-test('toDraft: a fresh section migrates the legacy top level onto the active line', () => {
+test('toDraft: one unified form reads the top level with numeric starter defaults', () => {
   const draft = client.toDraft({ dialect: 'ninfer', baseURL: 'http://localhost:8082/v1', model: 'qwen3.8-27b-nvfp4' })
-  // The starter numbers are defaults, not pinned: the tab and the slider math
-  // only need every unpersisted field to arrive as a numeric string, whatever
-  // the built-in starter values happen to be.
   for (const text of [draft.contextWindow, draft.maxTokens, draft.low, draft.medium, draft.xhigh, draft.defaultBudget, draft.keepTurns, draft.toolChars]) {
     assert.match(text, /^\d+$/)
   }
-  // Legacy shape (no user.lines): the active line migrates from the top level.
   assert.equal(draft.baseURL, 'http://localhost:8082/v1')
   assert.equal(draft.model, 'qwen3.8-27b-nvfp4')
-  // The top-level credential defaults to empty (keyless = no Authorization header).
   assert.equal(draft.apiKey, '')
-  // Every parked line carries its own numeric record even unpersisted.
-  for (const name of ['llamacpp', 'tabbyapi', 'omlx']) {
-    assert.match(draft.lines[name].contextWindow, /^\d+$/)
-    assert.match(draft.lines[name].maxTokens, /^\d+$/)
-    assert.match(draft.lines[name].xhigh, /^\d+$/)
-  }
+  assert.equal(draft.lines, undefined)
 })
 
-test('toDraft: a saved trigger percent rides the draft', () => {
-  const draft = client.toDraft({ dialect: 'llamacpp', user: { lines: {} }, compactThresholdPct: 90 })
-  assert.equal(draft.compactPct, '90')
+test('toDraft: a saved legacy trigger percent converts to its old effective manual token count', () => {
+  const draft = client.toDraft({ dialect: 'llamacpp', compactThresholdPct: 90 })
+  assert.equal(draft.triggerAuto, false)
+  assert.equal(draft.triggerTokens, '90112')
+  assert.equal(trigger.legacyCompactTriggerTokens(131072, 32768, 90), 90112)
 })
 
-test('toDraft: the trigger percent is per-line; a line without one inherits the top-level value', () => {
-  const draft = client.toDraft({
-    dialect: 'llamacpp',
-    compactThresholdPct: 80,
-    lines: {
-      ninfer: { baseURL: 'http://localhost:8082/v1', model: 'n', compactThresholdPct: 71 },
-    },
+test('toDraft: explicit auto wins; manual tokens win over legacy percent; defaults are auto', () => {
+  const fresh = client.toDraft({ dialect: 'llamacpp' })
+  assert.equal(fresh.triggerAuto, true)
+  assert.equal(fresh.triggerTokens, '90112')
+  const explicitAuto = client.toDraft({
+    dialect: 'llamacpp', contextWindow: 131072, maxTokens: 32768,
+    compactThresholdPct: 85, compactTriggerAuto: true, compactTriggerTokens: 50000,
   })
-  // The active line has no parked number: it inherits the top-level one.
-  assert.equal(draft.compactPct, '80')
-  // A line that moved its own slider keeps its own number across switches.
-  assert.equal(draft.lines.ninfer.compactPct, '71')
-  assert.equal(draft.lines.omlx.compactPct, '80')
+  assert.equal(explicitAuto.triggerAuto, true)
+  assert.equal(explicitAuto.triggerTokens, '90112')
+  const manual = client.toDraft({
+    dialect: 'llamacpp', contextWindow: 131072, maxTokens: 32768,
+    compactThresholdPct: 85, compactTriggerTokens: 50000,
+  })
+  assert.equal(manual.triggerAuto, false)
+  assert.equal(manual.triggerTokens, '50000')
 })
 
-test('toDraft: a new-shape section reads the active line from lines and parks the other', () => {
+test('toDraft: legacy per-line blocks are ignored; the top level is the single server form', () => {
   const value = {
-    dialect: 'llamacpp',
-    baseURL: 'http://localhost:8080/v1',
-    model: 'Huihui',
-    user: { lines: { ninfer: {}, llamacpp: {} } },
-    lines: {
-      ninfer: { baseURL: 'http://localhost:8082/v1', model: 'qwen3.8-27b-nvfp4', displayName: 'N', contextWindow: 229376, maxTokens: 24576, thinkingBudgets: { low: 4096, medium: 8192, xhigh: 16384 }, defaultThinkingBudget: 8192, summarize: { images: 'keep', keepTurns: 3, toolChars: 1000 } },
-      llamacpp: { baseURL: 'http://localhost:8080/v1', model: 'Huihui', displayName: 'L', contextWindow: 131072, maxTokens: 20480, thinkingBudgets: { low: 2048, medium: 4096, xhigh: 8192 }, defaultThinkingBudget: 32768 },
-    },
+    dialect: 'llamacpp', baseURL: 'http://localhost:8080/v1', model: 'Huihui', displayName: 'L',
+    contextWindow: 131072, maxTokens: 20480, thinkingBudgets: { low: 2048, medium: 4096, xhigh: 8192 },
+    defaultThinkingBudget: 32768, summarize: { images: 'strip', keepTurns: 5, toolChars: 2000 },
+    lines: { ninfer: { baseURL: 'http://localhost:8082/v1', model: 'old' } },
   }
   const draft = client.toDraft(value)
   assert.equal(draft.dialect, 'llamacpp')
   assert.equal(draft.baseURL, 'http://localhost:8080/v1')
   assert.equal(draft.model, 'Huihui')
-  assert.equal(draft.displayName, 'L')
-  // The window numbers follow the line: active = llama line's smaller window.
+  assert.equal(draft.displayName, undefined)
   assert.equal(draft.contextWindow, '131072')
   assert.equal(draft.maxTokens, '20480')
   assert.equal(draft.low, '2048')
   assert.equal(draft.medium, '4096')
+  // Legacy top-only budgets: the old top xhigh expands onto the new high/max.
+  assert.equal(draft.high, '8192')
   assert.equal(draft.xhigh, '8192')
-  // The thinking budget and trim knobs follow the line too: active = llama
-  // line's own budget; its trim knobs fall back to the defaults (unset).
+  assert.equal(draft.max, '8192')
   assert.equal(draft.defaultBudget, '32768')
   assert.equal(draft.images, 'strip')
   assert.equal(draft.keepTurns, '5')
   assert.equal(draft.toolChars, '2000')
-  // The parked NInfer line keeps its own numbers.
-  assert.equal(draft.lines.ninfer.baseURL, 'http://localhost:8082/v1')
-  assert.equal(draft.lines.ninfer.model, 'qwen3.8-27b-nvfp4')
-  assert.equal(draft.lines.ninfer.displayName, 'N')
-  assert.equal(draft.lines.ninfer.contextWindow, '229376')
-  assert.equal(draft.lines.ninfer.maxTokens, '24576')
-  assert.equal(draft.lines.ninfer.xhigh, '16384')
-  assert.equal(draft.lines.ninfer.defaultThinkingBudget, '8192')
-  assert.equal(draft.lines.ninfer.images, 'keep')
-  assert.equal(draft.lines.ninfer.keepTurns, '3')
-  assert.equal(draft.lines.ninfer.toolChars, '1000')
-  // The unpersisted TabbyAPI and oMLX lines park with numeric geometry
-  // (starter values are defaults, not pinned by this test).
-  assert.equal(draft.lines.tabbyapi.baseURL, '')
-  assert.match(draft.lines.tabbyapi.contextWindow, /^\d+$/)
-  assert.match(draft.lines.tabbyapi.maxTokens, /^\d+$/)
-  assert.equal(draft.lines.omlx.baseURL, '')
-  assert.match(draft.lines.omlx.contextWindow, /^\d+$/)
-  assert.match(draft.lines.omlx.maxTokens, /^\d+$/)
+  assert.equal(draft.lines, undefined)
 })
 
 test('toDraft: a stored top-level apiKey surfaces on the draft; absent keys stay empty', () => {
@@ -364,67 +288,23 @@ test('toDraft: a stored top-level apiKey surfaces on the draft; absent keys stay
   assert.equal(keyless.apiKey, '')
 })
 
-test('toDraft: credentials are per-line — each line keeps its own key and the flat field mirrors the active line', () => {
-  const value = {
-    dialect: 'ninfer',
-    user: { lines: {} },
-    lines: {
-      ninfer: { apiKey: 'sk-ninfer' },
-      llamacpp: { apiKey: 'sk-llama' },
-    },
+test('toDraft: tabbyapi and omlx forms lift their own top-level values and effort map', () => {
+  for (const [dialect, model, window, cap, map] of [
+    ['tabbyapi', 'Qwen3.8-Flash-Next-4.05bpw', 262144, 57344, { low: 'low', xhigh: 'high' }],
+    ['omlx', 'Qwen3.8-27B-MLX-8bit', 64000, 16384, {}],
+  ]) {
+    const draft = client.toDraft({ dialect, baseURL: 'http://localhost:9999/v1', model, contextWindow: window, maxTokens: cap, thinkingLevelMap: map })
+    assert.equal(draft.dialect, dialect)
+    assert.equal(draft.model, model)
+    assert.equal(draft.contextWindow, String(window))
+    assert.equal(draft.maxTokens, String(cap))
+    assert.deepEqual(draft.effortMap, {
+      // Identity overrides (low -> low) are shown blank; only changed tiers fill the UI.
+      low: map.low === 'low' ? '' : (map.low ?? ''), medium: '', high: '',
+      xhigh: map.xhigh ?? '', max: map.max ?? map.xhigh ?? '',
+    })
   }
-  const draft = client.toDraft(value)
-  assert.equal(draft.apiKey, 'sk-ninfer')
-  assert.equal(draft.lines.llamacpp.apiKey, 'sk-llama')
-  assert.equal(draft.lines.tabbyapi.apiKey, '')
 })
-
-test('toDraft: a tabbyapi-active section lifts the ExLlamaV3 line onto the inputs', () => {
-  const value = {
-    dialect: 'tabbyapi',
-    baseURL: 'http://localhost:8083/v1',
-    model: 'Qwen3.8-Flash-Next-4.05bpw',
-    user: { lines: { tabbyapi: {} } },
-    lines: {
-      tabbyapi: { baseURL: 'http://localhost:8083/v1', model: 'Qwen3.8-Flash-Next-4.05bpw', displayName: 'F', contextWindow: 262144, maxTokens: 57344, thinkingBudgets: { low: 4096, medium: 8192, xhigh: 16384 } },
-    },
-  }
-  const draft = client.toDraft(value)
-  assert.equal(draft.dialect, 'tabbyapi')
-  assert.equal(draft.baseURL, 'http://localhost:8083/v1')
-  assert.equal(draft.model, 'Qwen3.8-Flash-Next-4.05bpw')
-  assert.equal(draft.displayName, 'F')
-  assert.equal(draft.contextWindow, '262144')
-  assert.equal(draft.maxTokens, '57344')
-  // The other lines park at their built-in defaults.
-  assert.equal(draft.lines.ninfer.baseURL, '')
-  assert.equal(draft.lines.llamacpp.baseURL, '')
-  assert.equal(draft.lines.omlx.baseURL, '')
-})
-
-test('toDraft: an omlx-active section lifts the MLX line onto the inputs', () => {
-  const value = {
-    dialect: 'omlx',
-    baseURL: 'http://localhost:8000/v1',
-    model: 'Qwen3.8-27B-MLX-8bit',
-    user: { lines: { omlx: {} } },
-    lines: {
-      omlx: { baseURL: 'http://localhost:8000/v1', model: 'Qwen3.8-27B-MLX-8bit', displayName: 'MLX', contextWindow: 64000, maxTokens: 16384, thinkingBudgets: { low: 4096, medium: 8192, xhigh: 16384 } },
-    },
-  }
-  const draft = client.toDraft(value)
-  assert.equal(draft.dialect, 'omlx')
-  assert.equal(draft.baseURL, 'http://localhost:8000/v1')
-  assert.equal(draft.model, 'Qwen3.8-27B-MLX-8bit')
-  assert.equal(draft.displayName, 'MLX')
-  assert.equal(draft.contextWindow, '64000')
-  assert.equal(draft.maxTokens, '16384')
-  // The other lines park at their built-in defaults.
-  assert.equal(draft.lines.ninfer.baseURL, '')
-  assert.equal(draft.lines.llamacpp.baseURL, '')
-  assert.equal(draft.lines.tabbyapi.baseURL, '')
-})
-
 test('compactionWallGuardTokens mirrors the backend linear guard', () => {
   // The guard is a quarter of the cap; a bigger cap earns a bigger guard.
   assert.equal(client.compactionWallGuardTokens(262144, 40960), 10240)
@@ -439,28 +319,55 @@ test('compactionWallGuardTokens mirrors the backend linear guard', () => {
   assert.equal(client.compactionWallGuardTokens(20000, 20000), 10000)
 })
 
-test('compactionCapSync slides the output cap with the slider, both directions', () => {
-  // Production geometry with xhigh 32768 (room 40,960 = budget + the
-  // answer's 8192 reserve): exact caps while the point can land, the
-  // production 80 staying clean by 983 tokens...
-  assert.deepEqual(client.compactionCapSync(262144, 50, 32768), { cap: 104857, neededCap: 104857, red: false })
-  assert.deepEqual(client.compactionCapSync(262144, 60, 32768), { cap: 83886, neededCap: 83886, red: false })
-  assert.deepEqual(client.compactionCapSync(262144, 80, 32768), { cap: 41943, neededCap: 41943, red: false })
-  // ...and park at the room, red, as soon as the cap the point needs cuts
-  // into the answer's reserve (83 needs 35,651 < 40,960).
-  assert.deepEqual(client.compactionCapSync(262144, 83, 32768), { cap: 40960, neededCap: 35651, red: true })
-  assert.deepEqual(client.compactionCapSync(262144, 84, 32768), { cap: 40960, neededCap: 33554, red: true })
-  assert.deepEqual(client.compactionCapSync(262144, 90, 32768), { cap: 40960, neededCap: 20971, red: true })
-  // Smaller budgets open the right end: with xhigh 8192 the room is 16,384,
-  // so even 90 (needing 20,971) lands clean.
-  assert.deepEqual(client.compactionCapSync(262144, 90, 8192), { cap: 20971, neededCap: 20971, red: false })
-  // Small windows: the reserve crowds the point out of tiny geometries.
-  assert.deepEqual(client.compactionCapSync(32768, 70, 4096), { cap: 12288, neededCap: 7864, red: true })
-  assert.deepEqual(client.compactionCapSync(32768, 90, 4096), { cap: 12288, neededCap: 2621, red: true })
-  // Out-of-band percent and broken geometry yield null.
-  assert.equal(client.compactionCapSync(262144, 40, 32768), null)
-  assert.equal(client.compactionCapSync(262144, 100, 32768), null)
-  assert.equal(client.compactionCapSync(0, 80, 32768), null)
+test('auto compaction trigger scales 50k..1M with reserve 15%, capped 16k floor and output+guard reserve', () => {
+  // 50k with a proportional 12.5k cap and scaled small-window reserve floor.
+  assert.deepEqual(trigger.autoCompactTriggerTokens(50000, 12500), {
+    guardTokens: 3125, reserveTokens: 15625,
+    reserveShareTokens: 7500, reserveFloorTokens: 12500,
+    safeMaxTokens: 34375, triggerTokens: 34375,
+  })
+  // 50k with an oversized 32,768 cap still computes exactly, fires early (25.85%), and turns the yellow warning on.
+  const tight = trigger.autoCompactTriggerTokens(50000, 32768)
+  assert.equal(tight.guardTokens, 4308)
+  assert.equal(tight.reserveTokens, 37076)
+  assert.equal(tight.triggerTokens, 12924)
+  assert.equal(trigger.triggerIsEarly(tight.triggerTokens, 50000), true)
+  // Factory default 128k / 32k: the cap+guard reserve dominates at 68.75%.
+  const factory = trigger.autoCompactTriggerTokens(131072, 32768)
+  assert.equal(factory.triggerTokens, 90112)
+  assert.equal(factory.safeMaxTokens, 90112)
+  assert.equal(trigger.triggerPercentText(factory.triggerTokens, 131072), '68.8')
+  // Larger windows let the 15% reserve dominate at 84-85% where the cap is small.
+  assert.equal(trigger.autoCompactTriggerTokens(262144, 32768).triggerTokens, 221184)
+  assert.equal(trigger.autoCompactTriggerTokens(524288, 32768).triggerTokens, 445644)
+  assert.equal(trigger.autoCompactTriggerTokens(1048576, 32768).triggerTokens, 891289)
+  // A big 1M output cap adds to the guard but stays under the 15% reserve.
+  assert.equal(trigger.autoCompactTriggerTokens(1048576, 125829).triggerTokens, 891289)
+  // Arbitrary settings stay computed: moderate fill, tiny positive room (yellow), impossible room (negative).
+  const moderate = trigger.autoCompactTriggerTokens(40000, 20000)
+  assert.equal(moderate.reserveTokens, 25000)
+  assert.equal(moderate.triggerTokens, 15000)
+  assert.equal(trigger.triggerPercentText(15000, 40000), '37.5')
+  assert.equal(trigger.triggerIsEarly(15000, 40000), true)
+  const tinyRoom = trigger.autoCompactTriggerTokens(50000, 48900)
+  assert.equal(tinyRoom.triggerTokens, 76)
+  assert.equal(tinyRoom.safeMaxTokens, 76)
+  const impossible = trigger.autoCompactTriggerTokens(40000, 39000)
+  assert.equal(impossible.triggerTokens, -24)
+  assert.equal(impossible.safeMaxTokens, -24)
+  // Legacy pct 80 on the profile geometry converts to the old effective token (not a new behavior).
+  assert.equal(trigger.legacyCompactTriggerTokens(262144, 41943, 80), 209715)
+})
+
+test('compaction trigger status is compact and human-readable', () => {
+  assert.equal(trigger.compactTokenStatus(891289, 1048576), '85% · ~891.3K / 1M')
+  assert.equal(trigger.compactTokenStatus(90112, 131072), '68.8% · ~90.1K / 131K')
+  assert.equal(trigger.compactTokenStatus(12924, 50000), '25.8% · ~12.9K / 50K')
+  assert.equal(trigger.compactTokenStatus(76, 50000), '0.2% · ~76 / 50K')
+  // >=1M triggers and windows switch from K to M on both sides.
+  assert.equal(trigger.compactTokenStatus(1782579, 2097152), '85% · ~1.8M / 2.1M')
+  assert.equal(trigger.compactTokenStatus(NaN, 50000), '')
+  assert.equal(trigger.compactTokenStatus(100, 0), '')
 })
 
 test('findBudgetCapViolation: names the first budget crowding the answer under the 8192 reserve', () => {
@@ -485,26 +392,153 @@ test('findBudgetCapViolation: names the first budget crowding the answer under t
   assert.equal(client.findBudgetCapViolation('', pairs({ xhigh: '16384' })), null)
 })
 
-test('findLineViolations: the active line is judged by the live inputs, parked lines by their records', () => {
-  const draft = (over = {}) => ({
-    dialect: 'llamacpp',
-    maxTokens: '41943', low: '8192', medium: '16384', xhigh: '32768', defaultBudget: '32768',
-    lines: {
-      // The active line's stale parked copy (a save-blocking false positive
-      // before v0.3.8): judging it is the live inputs' job.
-      llamacpp: { maxTokens: '20971', low: '4096', medium: '8192', xhigh: '16384', defaultThinkingBudget: '16384' },
-      ninfer: { maxTokens: '20971', low: '4096', medium: '8192', xhigh: '16384', defaultThinkingBudget: '16384' },
-      tabbyapi: { maxTokens: '65536', low: '8192', medium: '16384', xhigh: '32768', defaultThinkingBudget: '32768' },
-      omlx: { maxTokens: '52428', low: '4096', medium: '8192', xhigh: '16384', defaultThinkingBudget: '16384' },
-    },
-    ...over,
+test('toSavePatch: writes the flat form and clears the legacy line selector', () => {
+  const draft = client.toDraft({
+    dialect: 'llamacpp', line: 'ninfer', baseURL: 'http://127.0.0.1:8080/v1', model: 'DeepSeek-V4.1-Flash',
+    contextWindow: 131072, maxTokens: 32768,
+    thinkingBudgets: { low: 2048, medium: 4096, high: 8192, xhigh: 16384, max: 16384 },
+    defaultThinkingBudget: 16384, defaultEffort: 'medium', thinkingLevelMap: { medium: 'high' },
   })
-  // Active line clean, one parked line dirty: only that remote line flags.
-  assert.deepEqual(Object.keys(client.findLineViolations(draft())), ['ninfer'])
-  // Dirty live inputs flag the active line too (insertion order: llamacpp first).
-  assert.deepEqual(Object.keys(client.findLineViolations(draft({ xhigh: '34816' }))), ['llamacpp', 'ninfer'])
-  // Switching lines moves the judgment: the lifted NInfer record now rides the
-  // live inputs and flags as the active line (and llamacpp, parked, still does).
-  const switched = draft({ dialect: 'ninfer', maxTokens: '20971', low: '4096', medium: '8192', xhigh: '16384', defaultBudget: '16384' })
-  assert.deepEqual(Object.keys(client.findLineViolations(switched)), ['llamacpp', 'ninfer'])
+  const patch = client.toSavePatch(draft)
+  // A legacy selector would make resolveConfig read lines[line] over the top
+  // level and hide every edit this page just made; the save clears it.
+  assert.equal(patch.line, '')
+  assert.equal(patch.dialect, 'llamacpp')
+  assert.equal(patch.baseURL, 'http://127.0.0.1:8080/v1')
+  assert.equal(patch.model, 'DeepSeek-V4.1-Flash')
+  assert.equal(patch.displayName, '')
+  assert.equal(patch.contextWindow, 131072)
+  assert.equal(patch.maxTokens, 32768)
+  assert.deepEqual(patch.thinkingBudgets, { low: 2048, medium: 4096, high: 8192, xhigh: 16384, max: 16384 })
+  assert.equal(patch.defaultThinkingBudget, 16384)
+  assert.equal(patch.defaultEffort, 'medium')
+  assert.deepEqual(patch.thinkingLevelMap, { low: '', medium: 'high', high: '', xhigh: '', max: '' })
+  assert.equal(patch.compactTriggerAuto, true)
+  assert.equal(patch.compactTriggerTokens, 0)
+  assert.equal('compactThresholdPct' in patch, false)
+  assert.deepEqual(patch.summarize, { images: 'strip', keepTurns: 5, toolChars: 2000 })
+})
+
+test('effort map helpers: model-based suggestion and sparse persistence', () => {
+  assert.deepEqual(client.suggestedEffortMap('DeepSeek-V4.1-Flash'), { low: 'low', medium: 'high', high: 'high', xhigh: 'max', max: 'max' })
+  assert.deepEqual(client.suggestedEffortMap('Qwen4-35B-A3B'), { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' })
+  assert.deepEqual(client.suggestedEffortMap('Qwen3.8-27B'), { low: 'low', medium: 'medium', high: 'xhigh', xhigh: 'xhigh', max: 'xhigh' })
+  assert.deepEqual(client.suggestedEffortMap('GLM-5.4'), { low: 'low', medium: 'high', high: 'high', xhigh: 'max', max: 'max' })
+  assert.deepEqual(client.effortMapObject({ low: 'low', medium: '', high: '', xhigh: 'max', max: 'max' }), { low: 'low', xhigh: 'max', max: 'max' })
+})
+test('toDraft: defaultEffort rides the draft and absent falls back to medium', () => {
+  assert.equal(client.toDraft({ dialect: 'llamacpp' }).defaultEffort, 'medium')
+  assert.equal(client.toDraft({ dialect: 'llamacpp', defaultEffort: 'max' }).defaultEffort, 'max')
+  assert.equal(client.toDraft({ dialect: 'llamacpp', defaultEffort: 'off' }).defaultEffort, 'off')
+})
+test('toDraft: fresh defaults are 2048/4096/8192/16384 budgets with a 32768 output cap', () => {
+  const draft = client.toDraft({ dialect: 'llamacpp' })
+  assert.equal(draft.maxTokens, '32768')
+  assert.equal(draft.low, '2048')
+  assert.equal(draft.medium, '4096')
+  assert.equal(draft.high, '8192')
+  assert.equal(draft.max, '16384')
+  assert.equal(draft.defaultBudget, '16384')
+})
+test('toDraft: defaults to budget cap on and manual effort mapping off (all tiers automatic)', () => {
+  const draft = client.toDraft({ dialect: 'llamacpp' })
+  assert.equal(draft.effortControl, true)
+  assert.deepEqual(draft.effortMap, { low: '', medium: '', high: '', xhigh: '', max: '' })
+  assert.equal(client.toDraft({ dialect: 'llamacpp', effortControl: false }).effortControl, false)
+})
+
+test('toProfileRecord: writes a full named-profile block under the caller-held id, without top-level line routing', () => {
+  const draft = client.toDraft({
+    displayName: 'Q27B fast', baseURL: 'http://127.0.0.1:8080/v1', model: 'qwen-wire',
+    dialect: 'llamacpp', effortField: 'top', budgetField: 'reasoning_budget_tokens',
+    contextWindow: 262144, maxTokens: 41943,
+    thinkingBudgets: { low: 8192, medium: 16384, high: 32768, xhigh: 32768, max: 32768 },
+    thinkingLevelMap: { medium: 'high' }, compactThresholdPct: 80,
+  })
+  const record = client.toProfileRecord(draft)
+  assert.equal(record.line, undefined)
+  // The card/selector name is the model id; the hidden legacy displayName is cleared.
+  assert.equal(record.displayName, '')
+  assert.equal(record.model, 'qwen-wire')
+  assert.equal(record.baseURL, 'http://127.0.0.1:8080/v1')
+  assert.equal(record.contextWindow, 262144)
+  assert.equal(record.maxTokens, 41943)
+  assert.equal(record.compactTriggerAuto, false)
+  assert.equal(record.compactTriggerTokens, 209715)
+  assert.equal('compactThresholdPct' in record, false)
+  assert.deepEqual(record.thinkingLevelMap, { low: '', medium: 'high', high: '', xhigh: '', max: '' })
+  assert.equal('profiles' in record, false)
+})
+
+test('newProfileDraft: starter defaults with blank identity, budget cap on, mapping automatic', () => {
+  const draft = client.newProfileDraft()
+  assert.equal(draft.displayName, undefined)
+  assert.equal(draft.baseURL, '')
+  assert.equal(draft.model, '')
+  assert.equal(draft.apiKey, '')
+  assert.equal(draft.dialect, 'llamacpp')
+  assert.equal(draft.effortField, 'top')
+  assert.equal(draft.budgetField, 'reasoning_budget_tokens')
+  assert.equal(draft.effortControl, true)
+  assert.deepEqual(draft.effortMap, { low: '', medium: '', high: '', xhigh: '', max: '' })
+  assert.equal(draft.contextWindow, '131072')
+  assert.equal(draft.maxTokens, '32768')
+  assert.equal(draft.low, '2048')
+  assert.equal(draft.medium, '4096')
+  assert.equal(draft.high, '8192')
+  assert.equal(draft.max, '16384')
+  assert.equal(draft.triggerAuto, true)
+  assert.equal(draft.triggerTokens, '90112')
+})
+
+test('baseURLMissingV1: warns on non-empty URL paths not ending in /v1 without blocking custom paths', () => {
+  assert.equal(client.baseURLMissingV1(''), false)
+  assert.equal(client.baseURLMissingV1('   '), false)
+  assert.equal(client.baseURLMissingV1('http://127.0.0.1:8080/v1'), false)
+  assert.equal(client.baseURLMissingV1('http://127.0.0.1:8080/v1/'), false)
+  assert.equal(client.baseURLMissingV1('https://host.example/openai/v1?token=x'), false)
+  assert.equal(client.baseURLMissingV1('https://host.example/openai/v1#frag'), false)
+  assert.equal(client.baseURLMissingV1('http://127.0.0.1:8080'), true)
+  assert.equal(client.baseURLMissingV1('http://127.0.0.1:8080/v2'), true)
+  assert.equal(client.baseURLMissingV1('http://127.0.0.1:8080/v1/chat/completions'), true)
+})
+
+test('client inject: saving a custom profile writes profiles.<id> and never rewrites the default-model row', async () => {
+  const { ctx, updateCalls, state } = fakeCtx({
+    defaultModel: { provider: 'qwen38', model: 'DeepSeek-V4.1-Flash', reasoningEffort: 'medium' },
+  })
+  let captured = null
+  ctx.slots.register = (option) => { captured = option.inject() }
+  client.apply(ctx)
+  const loaded = await captured.load()
+  const saved = await captured.save(loaded.value, {
+    profiles: { 'local-fast': { displayName: 'Fast', baseURL: 'http://fast/v1', model: 'wire-q' } },
+  })
+  assert.equal(saved.ok, true)
+  assert.equal(updateCalls.length, 1)
+  assert.equal(updateCalls[0].ns, 'qwen38')
+  assert.equal(state.namespaces[0].value.profiles['local-fast'].displayName, 'Fast')
+  // The session default row stays untouched for a profile-only save.
+  assert.deepEqual(state.namespaces[2].value, { provider: 'qwen38', model: 'DeepSeek-V4.1-Flash', reasoningEffort: 'medium' })
+})
+
+test('client inject: removing a profile unsets profiles.<id> through a path op at the held revision', async () => {
+  const { ctx, mutateCalls, state } = fakeCtx({
+    profiles: {
+      'local-fast': { displayName: 'Fast', model: 'wire-q' },
+      'local-big': { displayName: 'Big', model: 'wire-big' },
+    },
+  })
+  let captured = null
+  ctx.slots.register = (option) => { captured = option.inject() }
+  client.apply(ctx)
+  const loaded = await captured.load()
+  const removed = await captured.remove(loaded.value, 'local-fast')
+  assert.equal(removed.ok, true)
+  assert.equal(mutateCalls.length, 1)
+  assert.equal(mutateCalls[0].ns, 'qwen38')
+  assert.equal(mutateCalls[0].revision, 7)
+  assert.deepEqual(mutateCalls[0].ops, [{ op: 'unset', path: ['profiles', 'local-fast'] }])
+  assert.equal('local-fast' in state.namespaces[0].value.profiles, false)
+  assert.equal(state.namespaces[0].value.profiles['local-big'].displayName, 'Big')
 })

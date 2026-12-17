@@ -1,148 +1,193 @@
-# dsh-qwen-local-qol
+# dsh-local-qol
 
-[English](#dsh-qwen-local-qol) · [中文](#中文)
+[English](#dsh-local-qol) · [中文](#中文)
 
-[![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com/p/Yunado/dsh-qwen38-local-qol/) · [![Listed on dsh-plugin.org](https://dsh-plugin.org/badges/listed.svg)](https://dsh-plugin.org/plugins/yunado/dsh-qwen38-local-qol) · [![dshfind](https://dshfind.com/api/badge/Yunado/dsh-qwen38-local-qol?lang=zh)](https://dshfind.com/zh/plugins/Yunado/dsh-qwen38-local-qol?ref=badge) · [![License: MIT](https://img.shields.io/github/license/Yunado/dsh-qwen-local-qol)](https://github.com/Yunado/dsh-qwen-local-qol/blob/main/LICENSE)
+[![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com/p/Yunado/dsh-qwen38-local-qol/) · [![Listed on dsh-plugin.org](https://dsh-plugin.org/badges/listed.svg)](https://dsh-plugin.org/plugins/yunado/dsh-qwen38-local-qol) · [![dshfind](https://dshfind.com/api/badge/Yunado/dsh-qwen38-local-qol?lang=zh)](https://dshfind.com/zh/plugins/Yunado/dsh-qwen38-local-qol?ref=badge) · [![License: MIT](https://img.shields.io/github/license/Yunado/dsh-local-qol)](https://github.com/Yunado/dsh-local-qol/blob/main/LICENSE)
 
 [![dsh.so risk](https://www.dsh.so/badge/dsh-qwen38-local-qol.svg)](https://www.dsh.so/artifact/dsh-qwen38-local-qol/) · [![dsh.so install · dsh 0.1.6-alpha.2](https://www.dsh.so/badge/install/dsh-qwen38-local-qol@0.1.6-alpha.2.svg)](https://www.dsh.so/artifact/dsh-qwen38-local-qol/) · [![dsh.so install · dsh 0.1.5-rc.2](https://www.dsh.so/badge/install/dsh-qwen38-local-qol@0.1.5-rc.2.svg)](https://www.dsh.so/artifact/dsh-qwen38-local-qol/) · [![dsh.so install · dsh 0.2.0-rc.1](https://www.dsh.so/badge/install/dsh-qwen38-local-qol@0.2.0-rc.1.svg)](https://www.dsh.so/artifact/dsh-qwen38-local-qol/)
 
-A QoL plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) for running **Qwen3.8 locally**, with no core patches and no pi-ai patchfile.
+A quality-of-life plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) for running **local or remote OpenAI-compatible LLM servers** (Qwen3.8 / Qwen4, DeepSeek, GLM and others), with no core patches and no pi-ai patch file. The plugin is named `dsh-local-qol`; some plugin-registry listings still use the old repository slug `dsh-qwen38-local-qol` until those listings are renamed.
 
 - **Model support**: Qwen3.8-27B · Qwen3.8-Flash-Next · Qwen4-35B-A3B · DeepSeek-V4.1-Flash · GLM-5.3-Flash
-- **Serving engines**: llama.cpp `llama-server` · NInfer · TabbyAPI (ExLlamaV3) · oMLX (Apple Silicon MLX)
-- **Note**: the llama.cpp lane is the standard OpenAI-compatible `/v1` API - any local inference stack speaking it is expected to work there, configure the `llamacpp` dialect: **basalt**, **Maya** (OpenAI/Anthropic-compatible), Strata-lineage servers, LM Studio, Unsloth Desktop. Thinking-budget and `tool_choice` fields are sent per dialect and honored when the server implements them, ignored otherwise. Production-tested through basalt (Qwen3.8 lines, Qwen4-35B-A3B) and Maya (DeepSeek-V4.1-Flash, GLM-5.3-Flash).
+- **Serving engines**: any OpenAI-compatible `/v1` server, with dedicated wire dialects for llama.cpp `llama-server` (basalt, Maya and other compatible stacks), NInfer, TabbyAPI (ExLlamaV3) and oMLX (Apple Silicon MLX). Thinking budgets and tool fields are sent per dialect and honored when the server implements them, ignored otherwise. Production-tested through basalt and Maya.
 
 ## Install
 
 ```sh
-dsh plugin --profile web add github:Yunado/dsh-qwen-local-qol#v0.3.10
+dsh plugin --profile web add github:Yunado/dsh-local-qol#v0.4.0
 ```
 
-Recommended: pin a release tag (newest tag listed on [Releases](https://github.com/Yunado/dsh-qwen-local-qol/releases)); drop the `#tag` fragment to track `main`, the bleeding edge.
+Recommended: pin a release tag (newest tag listed on [Releases](https://github.com/Yunado/dsh-local-qol/releases)); drop the `#tag` fragment to track `main`, the bleeding edge.
 
-Restart `dsh web`: the plugin's bundle patch **declares** the **`qwen38`** agent preset (full roster with the qol compaction backend) and points the profile default at it when no default is configured - nothing is generated on disk at boot. New sessions use it automatically; existing sessions keep the preset they were created with.
+Fresh install: start `dsh web` after this; the plugin's bundle patch **declares** the **`local`** agent preset (card name `Local mode`; full roster with the qol compaction backend) and points the profile default at it when no default is configured. Nothing is generated on disk at boot. New sessions use it automatically.
 
-You can also pin a specific release: add a tag to the spec (`#v0.3.10` or any past release). See [Releases](https://github.com/Yunado/dsh-qwen-local-qol/releases) for what each tag pins and how to upgrade from it. Pinning a tag is the recommended setup - `main` is the bleeding edge (unreleased fixes and experiments land there first); move off a tag only when you actually want the newest changes.
+Upgrading an existing v0.3.x profile: **do not restart yet**. Stop `dsh web` first and follow [Upgrade from v0.3.x to v0.4.0](#upgrade-from-v03x-to-v040) below. That installs the package, fixes any old preset default, and migrates old session logs from `qwen38` to `local` before v0.4 loads.
 
 ## DSH compatibility
 
 | DSH host | Plugin | Status |
 |---|---|---|
-| 0.2.2-alpha.2 - 0.2.2-rc.5 (production runs 0.2.2-rc.2) | `#v0.3.10` | tested (production, first on `#v0.3.4`); v0.3.3 and older presets fail to mount there: upstream merged `list_agents` into the control plugin and dropped the `@deepseek-ai/dsh-tool-subagent-control/list-agents` export the qwen38 roster row referenced. 0.2.3-alpha hosts are a different tool-registry and client-generation era: not exercised
+| 0.3.0-rc.2 and newer (`ui-cua` era; Node `^24.22.3` / `>=26.13.1`) | `#v0.4.0` | current line: named local profiles as composer model aliases, official-style Local LLM list/editor, preset id `local` (card `Local mode`), 0.3.0-era standard roster, React 19 client runtime, exposed effort ladder off/low/medium/high/max with per-tier budgets and mapping; tested on `dsh-v0.3.0-rc.2` |
+| 0.2.2-alpha.2 - 0.2.2-rc.5 | `#v0.3.10` | last 0.2.2 line (React 18 client runtime); v0.3.3 and older presets fail to mount there: upstream merged `list_agents` into the control plugin and dropped the `@deepseek-ai/dsh-tool-subagent-control/list-agents` export the old roster row referenced |
 | 0.2.1-alpha.1 - 0.2.2-alpha.1 (production ran 0.2.1-rc.2) | `#v0.3.3` | tested (production, 0.2.1-alpha.1 and 0.2.1-rc.2); older plugin tags fail every turn there, the host removed the built-in `{{cwd}}` prompt variable |
 | 0.2.0-rc.2 | `#v0.3.2` or `#v0.3.3` | tested (production); v0.3.3 only removes content on top, no new host requirements |
-| 0.1.7-alpha.1 - 0.2.0-rc.1 | `#v0.3.3` | should work - same seam batch, not exercised |
+| 0.1.7-alpha.1 - 0.2.0-rc.1 | `#v0.3.3` | should work, same seam batch, not exercised |
 | 0.1.6-alpha.2 and older | `#v0.2.0` | supported line |
 
-`main` targets the 0.2.2-era preset roster; stay on `#v0.2.0` with older hosts.
+`main` targets the 0.3.0-era preset roster (`#v0.4.0`); 0.2.2-host users stay on `#v0.3.10`, older hosts on `#v0.2.0`.
 
-Upgrading from v0.2.0 (host first, then plugin):
+## Upgrade from v0.3.x to v0.4.0
 
-```sh
-# 1) update the DSH host to 0.2.0-rc.2 or newer (normal host update).
-# 2) re-pin the plugin (profile dir; Windows: %USERPROFILE%\.dsh\profiles\web):
-cd ~/.dsh/profiles/web
-npm pkg set 'dependencies.dsh-qwen38-local-qol=github:Yunado/dsh-qwen-local-qol#v0.3.10'
-pnpm install
-rm -rf ~/.dsh/.agent-presets/qwen38    # optional: old boot-generated preset (superseded, inert)
-# 3) restart dsh web. Sessions already on qwen38 keep working (same id, new
-#    declaration). For new sessions: if a different preset is your default,
-#    pick Qwen38 on the Agent presets page. Then open Settings -> Qwen3.8
-#    Local and fill the line config once (the old settings.yaml section is
-#    not read by the new storage).
-```
+v0.4.0 is a large step: the preset id changes from `qwen38` to `local`, the old per-dialect settings form becomes a named-profile list/editor, and multi-profile model routing is added. Do **host first**, and keep the host stopped during migration.
 
-![the qwen38 preset declared by the bundle patch, on the Agent presets page](<docs/preset-en.png>)
+1. **Stop `dsh web`** and any other process using this `DSH_HOME`; nothing should write sessions while they are migrated.
+2. **Back up** the profile (`cordis.patch.yml`, `package.json`, `pnpm-lock.yaml`, optional `.bak` copies) and `$DSH_HOME/sessions`. The migration script also makes its own timestamped session backup.
+3. **Host compatibility**: DSH must be **0.3.0-rc.2 or newer** with Node `^24.22.3` or `>=26.13.1`. If the host is 0.2.2, stay on plugin `#v0.3.10`; v0.4.0 cannot mount there.
+4. **Install the v0.4 package** in the profile, without starting `dsh web` yet:
+
+   ```sh
+   cd <profile-dir>   # usually ~/.dsh/profiles/web; Windows: %USERPROFILE%\.dsh\profiles\web
+   npm pkg set 'dependencies.dsh-local-qol=github:Yunado/dsh-local-qol#v0.4.0'
+   pnpm install
+   ```
+
+5. **Fix an old default preset pointer** in `cordis.patch.yml`. If the profile still has:
+
+   ```yaml
+   - id: agent-preset-registry
+     config:
+       default: qwen38
+       selectedDefault: qwen38
+   ```
+
+   change both **values** to `local`. Leave provider/namespace ids (`provider: qwen38`, settings ns `qwen38`) unchanged; only the preset id was renamed. If no default is pinned, the plugin's bundle patch supplies the default `local`.
+
+6. **Migrate existing sessions** while the host is still stopped. Set `DSH_HOME` when it is not the default `~/.dsh`; the script reads `$DSH_HOME/sessions` and writes timestamped backups to `$DSH_HOME/session-preset-migration-backup/<timestamp>`:
+
+   ```powershell
+   # Windows PowerShell; omit DSH_HOME when using the default
+   $env:DSH_HOME = "$env:USERPROFILE\.dsh"
+   node "$env:USERPROFILE\.dsh\profiles\web\node_modules\dsh-local-qol\scripts\migrate-session-preset.mjs"
+   ```
+
+   ```sh
+   # POSIX shells
+   node ~/.dsh/profiles/web/node_modules/dsh-local-qol/scripts/migrate-session-preset.mjs
+   ```
+
+   Optional arguments: `[sessionsDir] [backupDir]`. The script rewrites only the session header `agentPreset` and `agent-preset/selected` events from `qwen38` to `local`; provider ids, model ids and request bodies are untouched. Compressed frames are decompressed, recompressed as one checksummed frame, and round-trip verified. It is idempotent and refuses a torn final frame. It does **not** edit your profile config; step 5 is separate.
+7. **Start `dsh web`**. Verify Agent presets shows `Local mode` (`local`) as default, Settings → 本地模型 opens the profile list with the legacy Default card, and an old session can resume. Add or edit custom profiles there if wanted.
+8. **Rollback**: stop `dsh web`, restore the backed-up profile files and the session backup, repin the previous plugin tag, restart. The migration script's backups are under `<DSH_HOME>/session-preset-migration-backup/`.
+
+![the declared local preset (Local mode) on the Agent presets page](<docs/preset-en-v040.png>)
+
+> DSH 0.3.0 localizes only shipped preset metadata; custom preset names/descriptions are fixed strings in every locale. This preset therefore publishes a short static name `Local mode` so card, session and composer labels fit in every locale, plus a compact bilingual description with one sentence per language that fits the card's four-line clamp. The same strings are shown in both locales.
 
 ## What it supports
 
-- **Per-request thinking budgets.** The llama.cpp line sends the selected per-effort budget on every request (`reasoning_effort` + `reasoning_budget_tokens`, overrides the server's `--reasoning-budget`); the NInfer engine reads its single thinking budget from the server startup flag (`--default-thinking-budget`); the settings tab shows that as a note on the NInfer line (no input), while `defaultThinkingBudget` stays valid as a headless/env config field; the TabbyAPI line accepts both natively; the oMLX line (Apple Silicon MLX) accepts native top-level `thinking_budget` and `chat_template_kwargs.enable_thinking`, so per-effort budgets ride every request.
-- **A compaction backend.** The summarizer's prefill is trimmed (recent reasoning only, images downgraded to text placeholders, tool results capped), and each compaction call's output cap is derived per call from the trimmed prefill and the active line's window (never below the line's full output cap, raised when the window affords it, and a prefill that cannot fit either is refused before the call with the geometry numbers named), running thinking-off. Checkpoints stop getting truncated at the token cap on small windows, and a geometrically hopeless summary run is never started. The trigger point is a live slider in the settings tab (default 80% of the window).
-- **Vision in tool results.** Image blocks nested in tool results (for example `read_image` output) ride the wire instead of being dropped: a resolved image travels inside a multimodal tool message (a content array with an `image_url` entry); an unreadable one degrades to the same text placeholder as the user side, so the model sees that an image was there but its pixels were not.
-- **Stream integrity checks.** A stream through this plugin is treated as complete only when the server says so: a response that ends without a `finish_reason` (a connection closed part-way, a proxy sending `[DONE]` after its own upstream failed) fails as `PROVIDER_PROTOCOL_ERROR` instead of presenting a cut-off answer, tool call, or compaction summary as a finished one. Normal `stop` / `tool_calls` / `length` endings and the non-streaming path behave as before.
-- **A settings tab** that configures all lines, live.
+- **One OpenAI-compatible adapter with four wire dialects.** `llamacpp` covers standard llama-server-compatible stacks; `ninfer`, `tabbyapi` and `omlx` add their dialect-specific effort/budget placements. `effortField` and `budgetField` separately route the effort name and the budget number. The dialect and routing fields are config/env knobs; the settings tab edits named server profiles built on this single adapter.
+- **Effort ladder and thinking budget cap.** The ladder is always exposed as **off/low/medium/high/max**, default `medium`. The **Thinking budget cap** switch (`effortControl`) controls only the per-tier reasoning budget: ON sends the selected effort name plus its cap; OFF still sends the selected effort name and keeps `enable_thinking: true`, but omits the reasoning budget cap, so thinking is bounded only by the output cap. Auxiliary compaction and title calls always force thinking off. The per-tier budgets default to **low 2048 / medium 4096 / high 8192 / max 16384**; the default output cap is **32768** and the answer-room guard always reserves **8192** tokens under the cap. Legacy `xhigh` is a hidden alias mirroring `max`.
+- **Automatic mapping with manual override.** Mapping follows model-family hints, `/v1/models` metadata, and supported-name lists parsed from HTTP 400 validation errors (nearest exact/higher/lower tier rules), remembered for the process, with one retry after learning. Manual `thinkingLevelMap` entries win tier by tier through the Advanced fold's inline **Manual effort mapping** section: off = automatic; on = four exposed tiers (`low/medium/high/max`) with editable wire names. Only tiers whose sent name differs from the tier name are pre-filled; identity mappings stay blank and show that tier's own name as placeholder (`low`, `medium`, `high`, `max`). The top-row-is-DSH / lower-row-is-sent-name explanation lives in the `?` help.
+- **Compaction backend and token trigger.** Summarization prefills are trimmed (recent reasoning only, images to text placeholders or kept, tool results capped). The summary call runs thinking-off and derives its output cap per call from the trimmed prefill and the context window; a prefill that cannot fit either side is refused before the call with the geometry numbers named. Automatic compaction fires at an independent **absolute token** trigger, no longer a percent slider that rewrites the output cap. Auto derives it per profile as `R = max(ceil(15%×W), min(16384, ceil(25%×W)), O+G)`, `T = W − R`, where `W` is contextWindow, `O` maxTokens and `G` the wall guard; manual can pin `1 ≤ T ≤ W−O−G`. Editing one field never changes another. Only impossible geometry (`O+G ≥ W`, budget-room failure, or manual `T` out of range) refuses save; a working trigger below 50% of the context window shows a non-blocking yellow warning. The compaction row is mounted by the `local` preset.
+- **Vision in tool results.** Resolved image blocks nested in tool results travel as multimodal tool messages (`image_url` content arrays); unreadable images degrade to text placeholders. Image pricing is pinned for the llama.cpp and NInfer families.
+- **Stream integrity checks.** A stream is complete only when the server reports a `finish_reason`; a cut-off stream (including a proxy's premature `[DONE]`) fails with `PROVIDER_PROTOCOL_ERROR` instead of being treated as a finished answer, tool call, or summary. Normal `stop` / `tool_calls` / `length` endings and the non-streaming path are unchanged.
+- **Tool-roster change notes.** Developer tool-addition or tool-removal messages ride as factual system notes (`Removed: …` / `Added: …`) ahead of the turn, so small local models do not retry tools that disappeared (issue #9).
+- **Named local profiles and a Models-style settings page.** `Local LLM` opens on a profile list: the non-removable legacy **Default** plus custom profiles, each with name/node text and Edit/Delete, and a full-width **Add local profile** entry. Edit/Add opens the shared control card: **Server base URL** and **Model**, then **Advanced settings** with the API key, context/output caps, Thinking budget cap switch, inline Thinking budgets and Manual effort mapping sections, and compaction controls. Saving returns to the list. Each custom profile is a model alias under `Local LLM` in the composer picker; selecting it binds the session to that alias, the adapter routes to that profile's server and wire model, and compaction uses exact per-profile `modelPolicies`. The legacy default keeps its original model id so old sessions keep working.
 
 ## The settings tab
 
-DSH settings → **Qwen3.8 Local**:
+DSH Settings → **Local LLM** (中文: 设置 → **本地模型**):
 
-![the Qwen3.8 Local settings tab](<docs/tab-en.png>)
+Opening a profile shows it in the shared card editor; the capture below has **Advanced settings**, **Manual trigger** and **Set sent names manually** enabled for illustration:
 
-Per-line memory (connection, window numbers, budgets, trim knobs, and the compaction trigger percent). The status dot is green when `qwen38` is the default preset, amber when a different preset is the default, gray when the preset is missing. Changes apply live and persist to the profile's plugin config (Cordis patch; hot volatile commits, no restart).
+![the expanded Local LLM profile editor, Advanced settings open](<docs/tab-edit-en-v040.png>)
 
-## What can be tuned
+- The opening profile list shows each saved server as a compact card: profile title, **默认配置 / Default** tag on the legacy top-level profile, its base URL (node address), **编辑 / Edit** (official Models-style compact outlined button), and **删除 / Delete** (compact red text button) on custom profiles. The legacy default cannot be deleted; deleting a custom profile asks for confirmation.
+- The dashed **+ 添加本地配置 / Add local profile** entry below the list opens a blank starter draft. **编辑 / Edit** opens that profile in the shared card editor: a filled `--dsw-alias-bg-module-platform` grey editing surface exactly like the official Models editor, with no top back link.
+- The card's primary fields are **服务器地址 / Server base URL** and **模型 / Model**. The model id doubles as the profile card and selector name; UI saves clear `displayName`. The legacy default saves the top-level form and clears any old `line` selector; a custom profile saves its complete record under `profiles.<stable-id>`.
+- **高级设置 / Advanced settings** holds:
+  - **API 密钥 / API key**: masked by default with a reveal button; leave empty when the server needs no authentication (requests then send no API key).
+  - **上下文窗口 / Context window** and **输出上限 / Output cap**.
+  - **思考预算帽 / Thinking budget cap**: the switch directly below the window caps. It controls only whether the per-tier reasoning budget cap rides the request. ON sends the selected effort name plus its cap; OFF still sends the selected effort name with thinking enabled and bounded only by the output cap, and shows the short one-line note. Its `?` help explains both states.
+  - **思考预算 / Thinking budgets**: inline (no secondary fold) when the budget cap is ON; four numeric caps for low/medium/high/max.
+  - **手动 Effort 映射 / Manual effort mapping**: inline and independent of the cap switch. Its switch label is **Set sent names manually**. When on, each untouched tier shows its own name as grey placeholder (`low`, `medium`, `high`, `max`), and only changed tiers are pre-filled from the model hint. The top-row-is-DSH / lower-row-is-sent-name explanation lives in the `?` help.
+  - **压缩触发点 / Compaction trigger**: independent absolute token trigger. The row shows a compact read-only status like `85% · ~891.3K / 1M`: percent and approximate trigger / context-window size. Sizes below 1M use K; at or above 1M they switch to M. Auto is based on this profile's context window (`W`) and output cap (`O`), not on the output cap alone: `R = max(ceil(15%W), min(16384, ceil(25%W)), O+G)`, `T = W−R`. The 15% is a default breathing reserve borrowed from OpenCode, not a hard requirement; `O+G` already reserves roughly 15% on a 1M window with a 125,829 output cap, so there the two rules nearly coincide. Turning the unlabeled switch on makes the token slider adjustable; the status reflects the slider, the separate right-hand percentage is gone, and **Slider max N tokens** (`W−O−G`) is shown on the right of the same status line only in manual mode (hidden in auto). The `?` help states all of this. Values are `1..W−O−G`; impossible geometry is red and save-blocked, while a working trigger under 50% of the context window shows a yellow non-blocking warning and can still be saved.
+  - **摘要保留图片 / Keep images in summaries**: switch; off strips images to placeholders (recommended when vision is offloaded to CPU).
+  - **保留最近几轮思考 / Keep reasoning from recent turns** and **工具结果上限 / Tool result cap**. The first field's `?` explains that only thinking blocks from those recent assistant turns are kept in the summarizer prefill; visible answers and tool calls are unchanged, and `0` strips all thinking.
+- **Action row**: the editor ends with an official Models-style sticky footer inside the grey card: **取消 / Cancel** (outline button) on the left discards the draft and returns to the profile list; **保存 / Save** (primary button) on the right commits the selected profile, returns to the list, and shows a saved notice. The legacy default keeps its original model id; custom profiles route through their generated stable alias. Deleting a custom profile removes only its `profiles.<id>` entry; sessions bound to that alias must choose another model. Legacy per-dialect `lines` blocks are ignored and the legacy `line` selector is cleared on a default save.
 
-The settings tab is the primary entry; headless profiles and patch/env accept the same fields (an id-scoped patch replaces the whole config; env covers what the patch does not set):
+Config-only fields not shown in the tab: `dialect`, `effortField`, `budgetField`, `defaultEffort`, `defaultThinkingBudget`, `displayName`, `includeUsage`, `summarize.capRatio`, and the legacy `line`/`lines` structure. Set these in the profile patch or (where supported) environment variables. Custom profiles live in the `profiles` map (keyed by stable routing id); new tab profiles start with `llamacpp`, top-level `reasoning_effort`, and `reasoning_budget_tokens` routing defaults.
 
-| Area | Fields (env vars) | Defaults |
+## Tunables
+
+The settings tab is the primary entry; headless profiles and patch/env accept the same fields. An id-targeted patch replaces the whole config object; env fills what the patch leaves unset. The env prefix is `DSH_LOCAL_QOL_*`, and legacy `DSH_QWEN38_*` names are still read.
+
+| Area | Fields (env vars where supported) | Defaults |
 |---|---|---|
-| Server | `baseURL`, `model`, `displayName`, `apiKey` (`DSH_QWEN38_BASE_URL` / `_MODEL` / `_DISPLAY_NAME` / `_API_KEY`) | `http://localhost:8080/v1` (llama) / `8081` (ninfer) / `8082` (tabbyapi) / `8083` (omlx), model alias, same as `model`, none |
-| Dialect | `dialect` (`DSH_QWEN38_DIALECT`) | `llamacpp` (options: `ninfer`, `tabbyapi`, `omlx`) |
-| Window | `contextWindow`, `maxTokens` (`DSH_QWEN38_CONTEXT_WINDOW` / `_MAX_TOKENS`) | `131072`, `16384` (starter defaults every local server can host; raise them to your server's real context, and keep the tab at or below what the server was started with) |
-| Thinking | `thinkingBudgets` (llamacpp + tabbyapi + omlx, per effort), `defaultThinkingBudget` (the declared server thinking ceiling; the tab shows it on the ninfer line only — enter the server's `--default-thinking-budget` value there, the plugin cannot read the startup flag), `defaultEffort` (`DSH_QWEN38_DEFAULT_EFFORT`) | `{ low: 2048, medium: 4096, xhigh: 8192 }`, `8192`, `medium` |
-| Prefill trim | `DSH_QWEN38_SUMMARIZE_IMAGES`, `DSH_QWEN38_SUMMARIZE_KEEP_TURNS`, `DSH_QWEN38_SUMMARIZE_TOOL_CHARS`, `DSH_QWEN38_SUMMARIZE_CAP_RATIO` (env only) | `strip`, `5`, `2000`, `0.75` |
-| Compaction trigger | `compactThresholdPct` (the tab slider, per-line memory) | `80` (fires at exactly that percent of the window; lines never moved keep the top-level value, moved lines store their own; the slider syncs the output cap to keep the point reachable) |
+| Server | `baseURL`, `model`, `displayName`, `apiKey` (`_BASE_URL` / `_MODEL` / `_DISPLAY_NAME` / `_API_KEY`) | per-dialect port ladder: `http://localhost:8080/v1` (llamacpp), `8081` (ninfer), `8082` (tabbyapi), `8083` (omlx); model `local-model`; display name unset; no API key |
+| Named profiles | `profiles.<id>` (dict keyed by stable routing alias; the tab's Add/Edit/Delete manage it) | `{}`; the legacy default stays the top-level fields above |
+| Dialect and wire routing | `dialect` (`_DIALECT`), `effortField` (`_EFFORT_FIELD`), `budgetField` (`_BUDGET_FIELD`) | `llamacpp`; effort field falls back to `kwargs` for llamacpp and `top` otherwise (the shipped bundle sets `top`); budget field `reasoning_budget_tokens`, or `thinking_budget` for omlx |
+| Window | `contextWindow` (`_CONTEXT_WINDOW`), `maxTokens` (`_MAX_TOKENS`) | `131072`, `32768` on every dialect |
+| Thinking budgets | `thinkingBudgets` (config only) | `{ low: 2048, medium: 4096, high: 8192, xhigh: 16384, max: 16384 }`; legacy low/medium/xhigh-only profiles expand the old top xhigh onto high/max |
+| Reasoning and budget | `defaultEffort` (`_DEFAULT_EFFORT`), `effortControl` (patch only), `defaultThinkingBudget` (patch only), `thinkingLevelMap` (patch only), `includeUsage` (patch only) | `medium`, `true`, `16384`, `{}`, `true` |
+| Prefill trim | `summarize.images`, `summarize.keepTurns`, `summarize.toolChars`, `summarize.capRatio` (`_SUMMARIZE_IMAGES`, `_SUMMARIZE_KEEP_TURNS`, `_SUMMARIZE_TOOL_CHARS`, `_SUMMARIZE_CAP_RATIO`) | `strip`, `5`, `2000`, `0.75` |
+| Compaction trigger | `compactTriggerAuto`, `compactTriggerTokens` (tab; patch either field), legacy `compactThresholdPct` read-compatible | auto token trigger: `R=max(ceil(15%W), min(16384, ceil(25%W)), O+G)`, `T=W−R`; manual token `1..W−O−G`; legacy percent 50..99 preserved as equivalent manual token |
 
-### Settings & Fields Explained
+### Settings and fields explained
 
-#### 1. Server Connection & Dialect
-- **Dialect (`dialect`)**: The backend engine running your local model:
-  - `llamacpp`: Standard `llama.cpp` server (`llama-server`). Sets thinking budget dynamically per request.
-  - `omlx`: Apple Silicon MLX inference server. Sends per-request thinking budget via native `thinking_budget`.
-  - `tabbyapi`: ExLlamaV3 backend. Fast path for EXL3 quants, accepts per-request budgets natively.
-  - `ninfer`: High-performance TensorRT-LLM engine. Thinking budget is configured at server startup.
-- **Base URL (`baseURL`)**: The address where your local server is listening (must include `/v1`). Default ports form a collision-free ladder: `8080` for llama.cpp, `8081` for NInfer, `8082` for TabbyAPI, `8083` for oMLX.
-- **Model (`model`)**: The model identifier or alias recognized by your server (e.g. `Qwen3.8-27B-MLX-8bit` or `qwen3.8-27b`).
-- **Display Name (`displayName`)**: Optional label shown in the Harness UI model picker (e.g. "Qwen 3.8 Local"). If blank, the model ID is shown.
-- **API Key (`apiKey`)**: Optional bearer token if your server requires authentication. Leave blank for unauthenticated local servers.
+#### 1. Server connection
 
-#### 2. Context Window & Token Limits
-- **Context Window (`contextWindow`)**: Total token capacity the model can handle (prompt + response). Harness uses this to know when a session is filling up and automatically triggers compaction to prevent overflow.
-- **Max Output Tokens (`maxTokens`)**: Maximum number of tokens the model can generate in a single response.
+- **Server (`baseURL`)**: the OpenAI-compatible API endpoint, including `/v1`. The four dialect slots form a non-colliding default ladder: llama.cpp 8080, NInfer 8081, TabbyAPI 8082, oMLX 8083. The tab shows a non-blocking inline warning when the URL does not end in `/v1`; a custom path can still be saved and requests use it as entered.
+- **Model (`model`)**: the server's model identifier or alias (for example `DeepSeek-V4.1-Flash` or `Qwen3.8-27B-MLX-8bit`). It is also the card and composer selector name.
+- **API key (`apiKey`)**: optional bearer token. UI input masks the stored value; blank uses `DSH_LOCAL_QOL_API_KEY` when set, otherwise no auth header.
+- **Display name (`displayName`)**: config/env only; the tab clears it so the model id is shown.
+- **Dialect (`dialect`)**: `llamacpp`, `ninfer`, `tabbyapi`, `omlx`. It chooses the default wire placement; `effortField` (`top` / `kwargs` / `both`) and `budgetField` (`reasoning_budget_tokens` / `thinking_budget` / `none`) override placement per request.
+- **Thinking-budget keys**: `thinkingBudgets` keys are `low`, `medium`, `high`, `max` plus the hidden `xhigh` alias. Missing upper tiers are filled from the built-in defaults; a legacy top-only `xhigh` map expands onto both `high` and `max`.
 
-#### 3. Thinking & Reasoning Budgets
-- **Thinking Budgets (`thinkingBudgets`)**: Token limit for the model's internal reasoning (`<think>...</think>`) before generating an answer:
-  - **Low**: Quick reasoning for simpler questions (default: 4,096 tokens).
-  - **Medium**: Balanced reasoning for general coding and tasks (default: 8,192 tokens).
-  - **Extra High**: Deep step-by-step thinking for complex bugs or architecture (default: 16,384 tokens).
-- **Default Effort (`defaultEffort`)**: The default thinking level used (`off`, `low`, `medium`, or `xhigh`). Selecting `off` skips thinking entirely for faster, direct answers.
-- **Default Thinking Budget (`defaultThinkingBudget`)**: Fallback token budget for engines that set thinking capacity globally at startup rather than per request (such as NInfer).
+#### 2. Window, effort and budgets
 
-#### 4. History Compaction & Trimming
-When conversations approach the context window limit, Harness compresses older history into summaries:
-- **Compaction trigger point (`compactThresholdPct`)**: where automatic compaction fires, at exactly this percent of the context window (slider default 80). The percent is a line field: each server line remembers its own slider position (moved from its tab, saved into its `lines` block), and the active line's value is mirrored to the top level where the compaction backend reads it. A line without its own percent inherits the top-level one, so profiles from the single-global-percent era keep their setting untouched. The tab slider (50..90 band) is hot, landing on the next session step without a restart. The slider also syncs the output cap in both directions to the largest value that keeps the point reachable under the wall guard (a quarter of the cap): dragging the slider rewrites the cap so every percent is an exact trigger point (the token point shows beside the label). If a point would need the cap below what your thinking budgets require, the cap parks at that floor, a red checker names the cap the point needs, and saving stays refused until you lower a thinking budget by hand. Every thinking budget (low/medium/xhigh and the default) must keep at least 8,192 tokens of the output cap free for the visible answer; the tab shows the per-effort answer room under the budget fields and refuses the save otherwise, naming the offending line, field and numbers. The guard judges only the live numbers: the top level and the active line. A parked remote line holding a stale combination never blocks another tab's save; it carries a red dot on the line selector until its own tab fixes it, and saving sends a sparse patch that touches only the top level and the active line. Compaction calls do not crowd that room: their caps are derived per call from the window. Current usage lives in the chat page's top meter.
-- **Summarize Images (`summarize.images`)**:
-  - `strip` (recommended): Replaces older images with brief text placeholders to save significant context space.
-  - `keep`: Preserves past images in memory.
-- **Keep Recent Reasoning (`summarize.keepTurns`)**: How many recent assistant turns retain their full thought logs (`<think>`). Older turns have their thoughts trimmed because previous reasoning is rarely needed once an action has succeeded. `0` strips reasoning from every turn.
-- **Cap Tool Output (`summarize.toolChars`)**: Maximum character length kept for bulky command outputs or file reads in compacted history (default: 2,000 characters). Prevents giant terminal logs from flooding the context window. `0` turns the cap off.
-- **Summary Cap Ratio (`summarize.capRatio`)**: The checkpoint-to-prefill ratio the per-call summary cap reserves (default: 0.75, allowed 0.1..2; see the compaction backend above). Not exposed in the settings tab: a patch/env field for models whose checkpoints run unusually verbose or terse.
+- **Context window (`contextWindow`)**: total prompt plus response capacity. DSH uses it for pressure compaction and the context meter.
+- **Output cap (`maxTokens`)**: maximum generated tokens per response; thinking and the visible answer share it. When thinking budgets ride a normal request (`effortControl !== false` and `budgetField !== 'none'`), every promoted budget and `defaultThinkingBudget` must leave at least 8192 tokens under the cap; saves and server validation share that rule and refuse a violating combination. With the budget cap off or `budgetField: 'none'`, dormant budgets are not sent and do not block save.
+- **Thinking budget cap (`effortControl`)**: default `true`. The effort selector is always exposed. ON sends the chosen mapped effort name plus its per-tier reasoning budget cap; OFF still sends the mapped effort name and `enable_thinking: true`, but omits the reasoning budget cap, so thinking is bounded only by the output cap. Compaction/title auxiliary calls force thinking off regardless.
+- **Thinking budgets (`thinkingBudgets`)**: default caps 2048 / 4096 / 8192 / 16384 for low / medium / high / max.
+- **Default effort (`defaultEffort`)**: default `medium`; off/low/medium/high/max (legacy xhigh becomes max). Config/env only, since the per-turn composer picks the active effort.
+- **Default thinking budget (`defaultThinkingBudget`)**: declared server-side thinking ceiling kept inside the room guard; config only, not sent on the wire.
+- **Manual effort mapping (`thinkingLevelMap`)**: sparse tier-to-wire-name overrides, active whether or not the budget cap is on. It maps only the effort name sent on the wire; when the cap is on, the per-tier budget stays the selected tier's own budget. Empty entries mean automatic mapping. UI writes all exposed keys explicitly (with blanks) to clear stale overrides.
 
-#### 5. Per-Line Memory
-The settings tab keeps independent settings for each dialect (`llamacpp`, `omlx`, `ninfer`, `tabbyapi`). Switching between server buttons automatically restores each server's specific port, model alias, and context size without re-entering them.
+#### 3. Compaction and trimming
+
+Automatic pressure compaction summarizes older history when the context fills:
+
+- **Compaction trigger (`compactTriggerAuto`, `compactTriggerTokens`)**: an independent absolute token count. Auto (`compactTriggerAuto: true`, no manual value) derives `G = wallGuard(W, O)`, `R = max(ceil(0.15×W), min(16384, ceil(0.25×W)), O+G)`, `T = W−R`, with `T ≤ W−O−G`. Manual sets `compactTriggerTokens` to a positive integer up to `W−O−G`. Window, output cap, budgets and trigger are separate; editing one never rewrites another. Impossible geometry or an out-of-range manual value is red and blocks save; a valid trigger under 50% of the context window is yellow-only and saves. The legacy `compactThresholdPct` (50..99) remains readable and converts to the same effective manual token it used before.
+- **Compaction cap per call**: `min(window − trimmed prefill − 2048, max(floor, capRatio × trimmed prefill))`; `floor` is the larger of the compaction row's `maxTokens` and this server's output cap. Unsolvable geometry is refused before the call.
+- **Summarize images (`summarize.images`)**: `strip` replaces prefill images with text placeholders (recommended when vision is offloaded to CPU); `keep` retains them.
+- **Keep recent reasoning (`summarize.keepTurns`)**: how many recent assistant turns keep full thinking logs; default 5, `0` strips all.
+- **Tool result cap (`summarize.toolChars`)**: character cap on bulky tool outputs in summarized history; default 2000, `0` turns it off.
+- **Summary cap ratio (`summarize.capRatio`)**: checkpoint-to-prefill ratio for the per-call summary cap; default 0.75, range 0.1..2. Patch/env only.
 
 ## Limitations
 
-- **Vision token pricing on TabbyAPI / oMLX is not pinned**: token meters report image capacity as unknown on these lines until the backend image-processor formulas are calibrated (the request itself works; only the pre-flight capacity projection is affected).
-- **Multimodal tool messages are a newer wire form**: tool messages carrying resolved images are sent as a content array with `image_url` entries; each line's server must accept that form. A rejecting line answers with an HTTP error whose body the adapter surfaces verbatim (never a silent drop).
-- **Vision budget rejections self-heal**: an NInfer 400 `media_budget_exceeded` ("vision raw patches exceed processor budget") classifies as `CONTEXT_WINDOW_EXCEEDED`, so the harness's overflow recovery compacts history below the normal threshold and retries the step; only repeated budget failures (e.g. one image alone over the per-image cap) surface as an error.
-- **The preset seam is a web-surface feature**: headless profiles do not mount `agent-presets` rows; the provider route (thinking budgets) works on both surfaces.
-- **Summarizer internals depend on the engine version**: the wire rules (thinking off, full output cap) hold for every engine version; engine internals are outside the plugin's control.
+- **UI scope**: the tab is a profile list plus one shared card editor. Dialect, wire field routing, default effort, declared thinking ceiling, `includeUsage`, and `capRatio` are config/env knobs, not tab inputs. The legacy `lines` structure remains in the schema for older profiles; the tab ignores it and clears the `line` selector on a default save.
+- **Vision token pricing on TabbyAPI / oMLX is not pinned**: token meters report image capacity as unknown on these dialects until their image-processor formulas are calibrated (requests still work; only the pre-flight capacity projection is affected).
+- **Multimodal tool messages are a newer wire form**: tool messages carrying images use content arrays with `image_url` entries. A server that rejects the form answers with an HTTP error surfaced verbatim (never a silent drop).
+- **Vision budget rejections self-heal**: NInfer 400 `media_budget_exceeded` maps to `CONTEXT_WINDOW_EXCEEDED`, so overflow recovery compacts and retries; repeated per-image budget failures surface as errors.
+- **The preset seam is a web-surface feature**: headless profiles do not mount `agent-presets` rows; the provider route works on both surfaces.
+- **Summarizer internals depend on the engine version**: the wire rules (thinking off, full output cap, no unsolvable run) are enforced here; engine internals are outside plugin control.
 
 ## Update
 
 ```sh
-dsh plugin --profile web update dsh-qwen38-local-qol
+dsh plugin --profile web update dsh-local-qol
 ```
 
-`github:` dependencies resolve to an exact commit. If the profile lockfile still pins the commit first installed, edit the spec (a newer `#tag`, or drop the fragment to track main) and re-run `pnpm install` in the profile directory. Updates never touch the declared preset or the settings section.
+`github:` dependencies resolve to an exact commit. If the profile lockfile still pins the first-installed commit, edit the spec (newer `#tag`, or drop the fragment to track `main`) and re-run `pnpm install` in the profile directory. Updates never touch the declared preset or the settings section.
 
 ## Uninstall
 
-1. `dsh plugin --profile web remove dsh-qwen38-local-qol`
-2. Restart `dsh web` - the qwen38 preset declaration and its default ride the plugin's bundle patch, so both disappear with it.
+1. `dsh plugin --profile web remove dsh-local-qol`
+2. Restart `dsh web`; the `local` preset declaration and its default ride the plugin's bundle patch, so both disappear with it.
 
-Session history, transcripts, model lines and engines are not state the plugin owns.
+Session history, transcripts, server configurations and inference engines are not state the plugin owns.
 
 ## Develop
 
@@ -152,7 +197,7 @@ pnpm test
 pnpm run build:client   # rebuild lib/client.js after touching src/client*
 ```
 
-Host half = plain ESM JavaScript with JSDoc; the browser half is built by `scripts/build-client.mjs` and shipped as the committed `lib/client.js`. Design details: [DESIGN.md](DESIGN.md).
+Host half = plain ESM JavaScript with JSDoc; the browser half is built by `scripts/build-client.mjs` and shipped as the committed `lib/client.js`. The preset patch is `presets/local.patch.yml` (the `./presets/qwen38.patch.yml` export aliases the same file for older tooling). Design details: [DESIGN.md](DESIGN.md).
 
 ## License
 
@@ -160,140 +205,188 @@ Host half = plain ESM JavaScript with JSDoc; the browser half is built by `scrip
 
 ## 中文
 
-给**本地跑 Qwen3.8** 的人用的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）QoL 插件，零核心补丁、零 pi-ai 补丁文件。
+给**本地或远程跑 OpenAI 兼容 LLM 服务**（Qwen3.8 / Qwen4、DeepSeek、GLM 等）的人用的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）QoL 插件，零核心补丁、零 pi-ai 补丁文件。插件包名是 `dsh-local-qol`；部分插件目录站仍用旧仓库 slug `dsh-qwen38-local-qol`，目录改名之前徽标链接保持旧地址。
 
 - **模型支持**：Qwen3.8-27B · Qwen3.8-Flash-Next · Qwen4-35B-A3B · DeepSeek-V4.1-Flash · GLM-5.3-Flash
-- **推理引擎**：llama.cpp `llama-server` · NInfer · TabbyAPI（ExLlamaV3）· oMLX（Apple Silicon MLX）
-- **注**：llama.cpp 线即标准 OpenAI 兼容 `/v1` API，任何说这套协议的本地推理栈预期都能走这条线，配置选 `llamacpp` dialect：**basalt**、**Maya**（OpenAI/Anthropic 兼容）、Strata 系服务器、LM Studio、Unsloth Desktop。thinking 预算与 `tool_choice` 字段按 dialect 发送，服务器实现了就生效、没实现就忽略。已经过 basalt（Qwen3.8 系、Qwen4-35B-A3B）与 Maya（DeepSeek-V4.1-Flash、GLM-5.3-Flash）生产实测。
+- **推理引擎**：任意说 OpenAI 兼容 `/v1` 的服务；专用 wire 方言支持 llama.cpp `llama-server`（basalt、Maya 等同协议栈）、NInfer、TabbyAPI（ExLlamaV3）与 oMLX（Apple Silicon MLX）。thinking 预算与工具字段按方言发送，服务器实现了就生效、没实现就忽略；已经过 basalt 与 Maya 生产实测。
 
 ## 安装
 
 ```sh
-dsh plugin --profile web add github:Yunado/dsh-qwen-local-qol#v0.3.10
+dsh plugin --profile web add github:Yunado/dsh-local-qol#v0.4.0
 ```
 
-推荐钉 release tag（最新 tag 见 [Releases](https://github.com/Yunado/dsh-qwen-local-qol/releases)）；去掉 `#tag` 即跟随前沿线 `main`。
+推荐钉 release tag（最新 tag 见 [Releases](https://github.com/Yunado/dsh-local-qol/releases)）；去掉 `#tag` 即跟随前沿线 `main`。
 
-重启 `dsh web`：插件的 bundle patch **声明**了 **`qwen38`** agent preset（完整 roster + qol 压缩后端），未配置默认时把 profile 默认指向它 —— boot 期间不写盘生成任何东西。新会话自动使用；已有会话保留创建时的 preset。
+全新安装：装完后启动 `dsh web`。插件的 bundle patch **声明**了 **`local`** agent preset（卡片名 `Local mode`，完整 roster + qol 压缩后端），未配置默认时把 profile 默认指向它，不在 boot 期间写盘生成任何东西。新会话自动使用。
 
-也可以钉住某个具体 release：在 spec 里加 tag（`#v0.3.10` 或任意历史 tag）。每个 tag 钉住什么、之后怎么升，见 [Releases](https://github.com/Yunado/dsh-qwen-local-qol/releases)。推荐钉 tag：`main` 是前沿线（未发布的修复和实验先进 main），确有需求再离开 tag。
+已有 v0.3.x profile 升级：**先不要重启**。先停 `dsh web`，照下面 [从 v0.3.x 升级到 v0.4.0](#从-v03x-升级到-v040) 做：装包、把旧的默认 preset 引用改掉、迁移旧会话日志，最后再让 v0.4 加载。
 
 ## DSH 兼容性
 
 | DSH 宿主 | 插件版本 | 状态 |
 |---|---|---|
-| 0.2.2-alpha.2 - 0.2.2-rc.5（生产实跑 0.2.2-rc.2） | `#v0.3.10` | 实测通过（生产，先跑 `#v0.3.4`）；v0.3.3 及更老的 preset 在该宿主上挂载失败：上游把 `list_agents` 并入 control 主插件并删除了 qwen38 名册引用的 `@deepseek-ai/dsh-tool-subagent-control/list-agents` 导出。0.2.3-alpha 宿主属于另一套工具注册与客户端世代：未对其验证
+| 0.3.0-rc.2 起（`ui-cua` 世代；Node `^24.22.3` / `>=26.13.1`） | `#v0.4.0` | 当前线：命名本地 profile 作为 composer 模型别名、官方风格 Local LLM 列表/编辑器、preset id `local`（卡片名 `Local mode`）、0.3.0 世代标准名册、React 19 客户端运行时、对外只暴露 off/low/medium/high/max + 逐档预算与映射；在 `dsh-v0.3.0-rc.2` 实测 |
+| 0.2.2-alpha.2 - 0.2.2-rc.5 | `#v0.3.10` | 0.2.2 的最后一条（React 18 客户端运行时）；v0.3.3 及更老的 preset 在该宿主上挂载失败：上游把 `list_agents` 并入 control 主插件并删除了旧名册引用的 `@deepseek-ai/dsh-tool-subagent-control/list-agents` 导出 |
 | 0.2.1-alpha.1 - 0.2.2-alpha.1（生产曾实跑 0.2.1-rc.2） | `#v0.3.3` | 实测通过（生产，0.2.1-alpha.1 与 0.2.1-rc.2）；更老的插件 tag 在该宿主上每轮必炸（上游移除了内置 `{{cwd}}` 提示词变量） |
 | 0.2.0-rc.2 | `#v0.3.2` 或 `#v0.3.3` | 实测通过（生产）；v0.3.3 在其上只做减法，不要求宿主新功能 |
-| 0.1.7-alpha.1 - 0.2.0-rc.1 | `#v0.3.3` | 应可用 - 同一批缝，未实测 |
+| 0.1.7-alpha.1 - 0.2.0-rc.1 | `#v0.3.3` | 应可用，同一批缝，未实测 |
 | 0.1.6-alpha.2 及更早 | `#v0.2.0` | 支持线 |
 
-`main` 已面向 0.2.2 宿主名册；老宿主请钉 `#v0.2.0`。
+`main` 已面向 0.3.0 宿主名册（`#v0.4.0`）；0.2.2 宿主请钉 `#v0.3.10`，更老的宿主钉 `#v0.2.0`。
 
-从 v0.2.0 升级（先升宿主，再升插件）：
+## 从 v0.3.x 升级到 v0.4.0
 
-```sh
-# 1) 先把 DSH 宿主升到 0.2.0-rc.2 或更新（正常宿主更新）。
-# 2) 重钉插件（profile 目录；Windows：%USERPROFILE%\.dsh\profiles\web）：
-cd ~/.dsh/profiles/web
-npm pkg set 'dependencies.dsh-qwen38-local-qol=github:Yunado/dsh-qwen-local-qol#v0.3.10'
-pnpm install
-rm -rf ~/.dsh/.agent-presets/qwen38    # 可选：旧 boot 生成的 preset（已被取代，惰性）
-# 3) 重启 dsh web。已在用 qwen38 的会话无缝继续（同 id、新声明接管）。
-#    新会话：若你的默认是别的 preset，去 Agent 预设页把 Qwen38 设为默认。
-#    然后打开 设置 -> Qwen3.8 本地，把线的配置填一遍（新的 profile 配置
-#    存储不读旧的 settings.yaml 节）。
-```
+v0.4.0 是一次大改：preset id 从 `qwen38` 改成 `local`，旧分线设置表单变成命名 profile 列表/编辑器，并加入多 profile 模型路由。必须先升宿主，迁移期间宿主保持停止。
 
-![bundle patch 声明的 qwen38 preset（Agent 预设页）](<docs/preset-cn.png>)
+1. **停掉 `dsh web`** 以及所有使用该 `DSH_HOME` 的进程，迁移会话时不能让宿主同时写。
+2. **备份** profile（`cordis.patch.yml`、`package.json`、`pnpm-lock.yaml` 等）和 `$DSH_HOME/sessions`。迁移脚本还会另建带时间戳的会话备份。
+3. **宿主兼容**：需要 DSH **0.3.0-rc.2 或更新**，Node `^24.22.3` 或 `>=26.13.1`。如果宿主是 0.2.2 线，继续用插件 `#v0.3.10`；v0.4.0 在那上面挂不起来。
+4. **安装 v0.4 包**到 profile，但还不要启动 `dsh web`：
+
+   ```sh
+   cd <profile-dir>   # 通常是 ~/.dsh/profiles/web；Windows：%USERPROFILE%\.dsh\profiles\web
+   npm pkg set 'dependencies.dsh-local-qol=github:Yunado/dsh-local-qol#v0.4.0'
+   pnpm install
+   ```
+
+5. **修改 profile 里旧的默认 preset 引用**。如果 `cordis.patch.yml` 还有：
+
+   ```yaml
+   - id: agent-preset-registry
+     config:
+       default: qwen38
+       selectedDefault: qwen38
+   ```
+
+   把两个 **值** 改成 `local`。provider/namespace id（`provider: qwen38`、设置 ns `qwen38`）不要改：只有 preset id 改名了。若 profile 没显式钉默认，插件 bundle patch 会提供默认 `local`。
+
+6. **迁移旧会话**，宿主仍处于停止状态。`DSH_HOME` 不是默认 `~/.dsh` 时先设置它；脚本读取 `$DSH_HOME/sessions`，备份写到 `$DSH_HOME/session-preset-migration-backup/<时间戳>`：
+
+   ```powershell
+   # Windows PowerShell；用默认目录时可不设 DSH_HOME
+   $env:DSH_HOME = "$env:USERPROFILE\.dsh"
+   node "$env:USERPROFILE\.dsh\profiles\web\node_modules\dsh-local-qol\scripts\migrate-session-preset.mjs"
+   ```
+
+   ```sh
+   # POSIX shell
+   node ~/.dsh/profiles/web/node_modules/dsh-local-qol/scripts/migrate-session-preset.mjs
+   ```
+
+   可选参数 `[sessionsDir] [backupDir]`。脚本只改 session header 的 `agentPreset` 和 `agent-preset/selected` 事件，把 `qwen38` 改成 `local`；provider id、model id 与请求体都不动。压缩帧会被解压、重压成一个带校验收尾的帧并做 round-trip 校验；脚本幂等，遇到截断尾帧拒绝改写。它**不改**你的 profile 配置，第 5 步要单独做。
+7. **启动 `dsh web`**。确认 Agent 预设页显示 `Local mode`（`local`）为默认，设置 → 本地模型 打开配置列表且旧默认卡还在，旧会话能恢复。需要多配置就在列表里 Add/Edit。
+8. **回滚**：停 `dsh web`，恢复备份的 profile 文件与会话备份，重钉旧插件 tag，重启。脚本的会话备份在 `<DSH_HOME>/session-preset-migration-backup/`。
+
+![bundle patch 声明的 local preset（Local mode，Agent 预设页）](<docs/preset-cn-v040.png>)
+
+> DSH 0.3.0 只本地化内置 preset 元数据；自定义 preset 的名字/描述是同一串固定文本，不随 locale 翻译。因此本 preset 用短名 `Local mode`，让卡片、session 和 composer 标签在任何语言下都放得下；描述固定为中英各一句的紧凑双语，并控制在宿主卡片的四行 clamp 内。两种界面显示同一串。
 
 ## 功能特性
 
-- **逐请求 thinking 预算。** llama.cpp 线每请求发送所选 effort 的预算（`reasoning_effort` + `reasoning_budget_tokens`，覆盖服务端 `--reasoning-budget`）；NInfer 引擎的 thinking 预算由服务端启动参数（`--default-thinking-budget`）决定；设置 tab 在 NInfer 线只显示说明（无输入），`defaultThinkingBudget` 字段保留为 headless/env 配置项；TabbyAPI 线两者都原生接受；oMLX 线（Apple Silicon MLX）原生接受顶层 `thinking_budget` 与 `chat_template_kwargs.enable_thinking`，逐请求按档发送。
-- **压缩（compaction）后端。** 摘要 prefill 先裁剪（只留近 N 轮 reasoning、图片降为文本占位符、工具结果按字数帽截断），每次压缩调用的输出帽按"裁剪后的 prefill + 当前线窗口"逐次推导（不低于该线完整输出帽，窗口允许则上调；两头都装不下的 prefill 在调用前就带着几何数字被拒绝），且强制 thinking off；小窗口下 checkpoint 不再被 token 帽截断，注定跑不完的摘要也不会白跑。触发点是设置页的实时滑杆（默认窗口的 80%）。
-- **工具结果里的图片不再丢弃。** 嵌套在 tool-result 内的 image block（如 `read_image` 的结果）现在会上线：attachment 能解出 data URL 时，图以多模态 tool 消息（content 数组 + `image_url` 条目）发送；读不出来时用与用户侧相同的文本占位符，模型知道"这里有张图但看不见像素"。
-- **流完整性校验。** 经本插件的流只有服务端亲口交代了收尾方式才算完整：没有 `finish_reason` 就结束的流（连接中途关闭、代理自己上游失败了还发 `[DONE]`）现在按 `PROVIDER_PROTOCOL_ERROR` 报错，而不是把截断的回答、工具调用或压缩摘要当成完整结果。正常的 `stop` / `tool_calls` / `length` 结束与非流式路径行为不变。
-- **设置 tab**：图形化配置四条服务线，即时生效。
+- **一个 OpenAI 兼容 adapter，四种 wire 方言。** `llamacpp` 覆盖标准 llama-server 兼容栈；`ninfer`、`tabbyapi`、`omlx` 各自补上 effort/预算的方言位置。`effortField` 与 `budgetField` 分开路由 effort 名和预算数值。方言与路由字段是 config/env 项；设置页编辑建在这个单一 adapter 上的命名服务器配置。
+- **effort 档位与思考预算上限。** 对外始终暴露 **off/low/medium/high/max**，默认 `medium`。**思考预算上限**开关（配置键 `effortControl`）只管逐档 reasoning budget：开 = 发送所选 effort 名与该档预算上限；关 = 仍发送所选 effort 名并保持 `enable_thinking: true`，只是不发 reasoning budget 上限，思考只受输出上限约束。压缩与标题等辅助调用始终强制 thinking off。逐档预算默认 **low 2048 / medium 4096 / high 8192 / max 16384**；默认输出上限 **32768**，正文预留护栏始终要求帽下留 **8192** token。旧 `xhigh` 是镜像 `max` 的隐藏别名。
+- **自动映射，可手动覆盖。** 映射来自模型家族提示、`/v1/models` 元数据，以及从 HTTP 400 校验错误里解析出的支持列表（精确/最近更高/更低档规则），进程内记住，学到后原请求重试一次。手动 `thinkingLevelMap` 按档优先，在高级设置展开后的 **手动 Effort 映射** 内联分区里：关 = 自动；开 = 四档（`low/medium/high/max`）可改 wire 名。未改名的档位用浅灰占位符显示自己的原名（`low`/`medium`/`high`/`max`），模型提示只预填真正改名的档位；“上排是 DSH 显示的档位、下排是发给模型的发送名”的解释放在 `?` 提示里。
+- **压缩后端与 token 触发点。** 摘要 prefill 先裁剪（只留近轮 reasoning、图片降占位或保留、工具结果按字数帽截断），摘要调用强制 thinking off，输出帽按裁剪后的 prefill 与上下文窗口逐次推导；两头都装不下的 prefill 在调用前带几何数字拒绝。自动压缩改为独立的**绝对 token 数**触发，不再用百分比滑杆去改输出上限。auto 按每个配置自己算：`R = max(ceil(15%×W), min(16384, ceil(25%×W)), O+G)`，`T = W − R`；W 是上下文窗口，O 是输出上限，G 是 wall guard。手动可钉 `1 ≤ T ≤ W−O−G`。改一个字段不会改另一个。只有几何无解（`O+G ≥ W`、预算预留超帽、手动 T 越界）才红字拒绝保存；能跑但低于上下文窗口 50% 的触发起黄条、仍可保存。压缩行由 `local` preset 挂载。
+- **工具结果里的图片。** 嵌套在工具结果里的图片以多模态 tool 消息（`image_url` content 数组）上传；读不出的图退化为文本占位符。llama.cpp 系与 NInfer 的图片计价已钉。
+- **流完整性校验。** 只有服务端给出 `finish_reason` 的流才算完整；中途断掉（含代理提前发 `[DONE]`）按 `PROVIDER_PROTOCOL_ERROR` 报错，不会把截断的回答、工具调用或摘要当作完成。正常 `stop` / `tool_calls` / `length` 结束与非流式路径不变。
+- **工具清单变更提示。** 宿主发出的 developer 工具增删消息以事实性 system note（`Removed: …` / `Added: …`）提前上线，小模型不再盲重试已消失的工具（issue #9）。
+- **命名本地配置与 Models 风格设置页。** `本地模型` 打开是配置列表：不可删除的旧版 **默认配置** 加自定义配置，每行有 编辑/删除，底部是整行 **添加本地配置**。编辑或添加打开共享控制卡：**服务器地址**、**模型**，然后 **高级设置** 放 API 密钥、上下文/输出帽、思考预算上限开关、内联思考预算与手动 Effort 映射，以及压缩控制。保存后回到列表。每个自定义配置是 composer 的 `Local LLM` 下可选模型别名；选中即把会话绑定到该别名，adapter 路由到该配置的服务器和 wire 模型，压缩按配置的精确 `modelPolicies` 生效。旧版默认保留原模型 id，老会话继续可用。
 
 ## 设置 tab
 
-DSH 设置 → **Qwen3.8 本地**：
+DSH 设置 → **本地模型**（英文 **Local LLM**）：
 
-![Qwen3.8 本地设置页](<docs/tab-cn.png>)
+选中配置会在共享控制卡里展开；下图同时打开 **高级设置**、**手动触发点** 和 **手动指定发送名** 以展示控件：
 
-按线记忆（连接、窗口数字、预算、裁剪旋钮、压缩触发百分比）。状态圆点：绿 = `qwen38` 是默认 preset，黄 = 默认是别的 preset，灰 = preset 缺失。改动即时生效并持久化到 profile 的插件配置（Cordis patch，volatile 热提交，无需重启）。
+![展开后的本地模型配置编辑卡，高级设置与两个手动开关已展开](<docs/tab-edit-cn-v040.png>)
+
+- 打开时的配置列表每行是简洁卡片：标题、旧顶层配置的 **默认配置 / Default** 标签、base URL（节点地址）、**编辑 / Edit**（官方 Models 风格的 28px 描边紧凑按钮）；自定义配置还有 **删除 / Delete**（红色紧凑文字按钮）。默认配置不可删除；删除自定义配置先确认。
+- 列表下方虚线 **+ 添加本地配置 / Add local profile** 打开空白起步草稿；**编辑** 用共享控制卡打开选中配置：官方 Models 编辑器同款的 `--dsw-alias-bg-module-platform` 灰色底，顶部不再有返回链接。
+- 控制卡主字段为 **服务器地址 / Server base URL** 与 **模型 / Model**。模型 id 同时用作配置卡片名和选择器名，UI 保存会清空 `displayName`。默认配置保存顶层表单并清空旧 `line` 选择器；自定义配置把完整记录写到 `profiles.<稳定 id>`。
+- **高级设置 / Advanced settings** 包含：
+  - **API 密钥**：默认掩码显示，可点眼睛按钮显示；服务端不需要认证时留空，请求不发送 API 密钥。
+  - **上下文窗口** 与 **输出上限**。
+  - **思考预算上限**：位于窗口帽正下方的开关，只管逐档 reasoning budget 上限是否随请求发送。开 = 发送所选 effort 名与预算上限；关 = 仍发送所选 effort 名，思考保持开启且只受输出上限约束，并显示一行短提示。开关旁的 `?` 解释两种状态。
+  - **思考预算**：上限开关打开时内联显示（无二级折叠），low/medium/high/max 四档数字帽。
+  - **手动 Effort 映射**：内联且不受预算上限开关影响。开关标签是 **手动指定发送名**；打开后先显示说明“上排：DSH 显示的档位。下排输入框：发给模型的发送名；留空沿用档位名”，再出现四档对齐输入。模型提示只预填真正改名的档位（`low→low` 这类同名映射留空）。`?` 提示重复同样语义。
+  - **压缩触发点**：独立的绝对 token 触发。界面是一行只读状态，例如 `85% · ~891.3K / 1M`（占窗口百分比 · 近似触发 token / 上下文窗口）；不到 1M 用 K，达到或超过 1M 改用 M。开关没有可见文字标签；打开后 token 滑杆可调，状态随滑杆实时更新，滑杆右侧不再另放百分比；此时同一状态行右侧才显示 **滑杆上限 N tokens**（`W−O−G`），auto 时隐藏。auto 按当前配置的上下文窗口和输出上限计算（`R = max(ceil(15%W), min(16384, ceil(25%W)), O+G)`，`T = W−R`）。15% 是从 OpenCode 借来的默认余量，不是硬性数学下限；1M 窗口配 125,829 输出帽时 `O+G` 本身已占约 15%，两条规则几乎重合。`?` 说明里写明这些。范围 `1..W−O−G`；几何无解红字不能保存；能跑但低于 50% 上下文窗口的触发只上黄条、仍能保存。
+  - **摘要保留图片**：开关；关 = 图片换文本占位符（视觉模型卸载到 CPU 时推荐）。
+  - **保留最近几轮思考** 与 **工具结果上限**。前者的 `?` 说明：摘要预填充只保留这些最近助手轮的思考内容；可见回答和工具调用不受影响；`0` = 全部不保留。
+- **底部操作栏**：灰色编辑卡内底部是官方 Models 风格 sticky footer：左边 **取消 / Cancel**（描边按钮）丢弃草稿回列表；右边 **保存 / Save**（主按钮）提交选中配置并回列表显示已保存提示。默认配置保留原模型 id；自定义配置走生成的稳定别名。删除自定义配置只移除它的 `profiles.<id>` 条目；绑定该别名的会话需要另选模型。旧分线 `lines` 块被忽略，默认配置保存还会清空遗留 `line` 选择器。
+
+设置页未展示的 config-only 项：`dialect`、`effortField`、`budgetField`、`defaultEffort`、`defaultThinkingBudget`、`displayName`、`includeUsage`、`summarize.capRatio`，以及遗留 `line`/`lines` 结构。用 profile patch 或（支持的那些）环境变量设置。自定义配置存在 `profiles` map（键是稳定路由 id）；从设置页新建的配置以 `llamacpp`、顶层 `reasoning_effort` 和 `reasoning_budget_tokens` 起步。
 
 ## 可调项
 
-设置 tab 是主入口；headless profile 或补丁/环境接受同样字段（按 id 定向的补丁替换整个 config，环境回退只覆盖补丁没写的字段）：
+设置页是主入口；headless profile 与补丁/环境接受同样字段。按 id 定向的补丁替换整个 config，环境只覆盖补丁没写的字段。环境前缀是 `DSH_LOCAL_QOL_*`，旧 `DSH_QWEN38_*` 仍可读。
 
-| 区域 | 字段（环境变量） | 默认 |
+| 区域 | 字段（有环境变量支持的列出） | 默认 |
 |---|---|---|
-| 服务器 | `baseURL`、`model`、`displayName`、`apiKey`（`DSH_QWEN38_BASE_URL` / `_MODEL` / `_DISPLAY_NAME` / `_API_KEY`） | `http://localhost:8080/v1`（llama）/ `8081`（ninfer）/ `8082`（tabbyapi）/ `8083`（omlx）、模型别名、同 `model`、无 |
-| 方言 | `dialect`（`DSH_QWEN38_DIALECT`） | `llamacpp`（可选：`ninfer`、`tabbyapi`、`omlx`） |
-| 窗口 | `contextWindow`、`maxTokens`（`DSH_QWEN38_CONTEXT_WINDOW` / `_MAX_TOKENS`） | `131072`、`16384`（新装起步值，任何本地服务都扛得住；请按服务的真实上下文调大，且设置页不得超过服务启动时设定的上限） |
-| Thinking | `thinkingBudgets`（llamacpp + tabbyapi + omlx，按 effort）、`defaultThinkingBudget`（申报的服务端 thinking 上限；设置页仅在 ninfer 线显示这一格——把服务启动参数 `--default-thinking-budget` 的值填在这里，插件读不到启动参数）、`defaultEffort`（`DSH_QWEN38_DEFAULT_EFFORT`） | `{ low: 2048, medium: 4096, xhigh: 8192 }`、`8192`、`medium` |
-| Prefill 裁剪 | `DSH_QWEN38_SUMMARIZE_IMAGES`、`DSH_QWEN38_SUMMARIZE_KEEP_TURNS`、`DSH_QWEN38_SUMMARIZE_TOOL_CHARS`、`DSH_QWEN38_SUMMARIZE_CAP_RATIO`（仅环境变量） | `strip`、`5`、`2000`、`0.75` |
-| 压缩触发 | `compactThresholdPct`（tab 滑杆，随线记忆） | `80`（触发点 = 该百分比 × 窗口；未单独调过滑杆的线继承顶层值，调过则各线各存；滑杆双向联动输出上限，保证该点精确落地） |
+| 服务器 | `baseURL`、`model`、`displayName`、`apiKey`（`_BASE_URL` / `_MODEL` / `_DISPLAY_NAME` / `_API_KEY`） | 方言端口阶梯：`http://localhost:8080/v1`（llamacpp）、`8081`（ninfer）、`8082`（tabbyapi）、`8083`（omlx）；模型 `local-model`；显示名未设；无 API 密钥 |
+| 命名配置 | `profiles.<id>`（dict，键是稳定路由别名；设置页 Add/Edit/Delete 管理） | `{}`；旧版默认仍是上面的顶层字段 |
+| 方言与路由 | `dialect`（`_DIALECT`）、`effortField`（`_EFFORT_FIELD`）、`budgetField`（`_BUDGET_FIELD`） | `llamacpp`；effort 字段未指定时 llamacpp 回退 `kwargs`、其余 `top`（随包 patch 设 `top`）；预算字段 `reasoning_budget_tokens`，omlx 为 `thinking_budget` |
+| 窗口 | `contextWindow`（`_CONTEXT_WINDOW`）、`maxTokens`（`_MAX_TOKENS`） | `131072`、`32768`（所有方言） |
+| Thinking 预算 | `thinkingBudgets`（仅配置） | `{ low: 2048, medium: 4096, high: 8192, xhigh: 16384, max: 16384 }`；旧的 low/medium/xhigh 三档配置把旧顶档 xhigh 展开到 high/max |
+| 推理与预算 | `defaultEffort`（`_DEFAULT_EFFORT`）、`effortControl`（仅配置）、`defaultThinkingBudget`（仅配置）、`thinkingLevelMap`（仅配置）、`includeUsage`（仅配置） | `medium`、`true`、`16384`、`{}`、`true` |
+| Prefill 裁剪 | `summarize.images`、`summarize.keepTurns`、`summarize.toolChars`、`summarize.capRatio`（`_SUMMARIZE_IMAGES`、`_SUMMARIZE_KEEP_TURNS`、`_SUMMARIZE_TOOL_CHARS`、`_SUMMARIZE_CAP_RATIO`） | `strip`、`5`、`2000`、`0.75` |
+| 压缩触发 | `compactTriggerAuto`、`compactTriggerTokens`（设置页；patch 也可写两字段），兼容读旧 `compactThresholdPct` | auto：`R=max(ceil(15%W), min(16384, ceil(25%W)), O+G)`、`T=W−R`；手动 `1..W−O−G`；旧百分比 50..99 保留为等价手动 token |
 
 ### 设置项与字段说明
 
-#### 1. 服务器连接与方言
-- **方言（`dialect`）**：运行模型的本地推理后端类型：
-  - `llamacpp`：标准 `llama.cpp` 服务（`llama-server`），每请求通过 `reasoning_budget_tokens` 动态控制思考预算。
-  - `omlx`：Apple Silicon 专用的 MLX 推理服务，每请求通过顶层 `thinking_budget` 控制思考预算。
-  - `tabbyapi`：ExLlamaV3 推理服务，EXL3 量化的快线，原生支持每请求思考预算。
-  - `ninfer`：高性能 TensorRT-LLM 引擎，思考预算在服务端启动参数中指定。
-- **服务地址（`baseURL`）**：本地后端服务的 HTTP 地址（需包含 `/v1`）。默认端口按线组成不撞车的阶梯：llama.cpp `8080`、NInfer `8081`、TabbyAPI `8082`、oMLX `8083`。
-- **模型标识（`model`）**：服务端配置的模型名称或别名（如 `Qwen3.8-27B-MLX-8bit` 或 `qwen3.8-27b`）。
-- **显示名称（`displayName`）**：在 Harness UI 界面模型下拉菜单中显示的友好名称（如 “Qwen 3.8 本地”）。留空时直接显示模型标识。
-- **API 密钥（`apiKey`）**：若本地服务开启了鉴权，在此填入 API Key。若无需鉴权可留空。
+#### 1. 服务器连接
 
-#### 2. 上下文与输出窗口
-- **上下文窗口（`contextWindow`）**：模型能容纳的最大总 token 容量（输入 + 输出）。Harness 据此判断会话何时接近上限并自动触发压缩（compaction），防止超窗。
-- **最大输出 Token（`maxTokens`）**：单轮回复中模型允许生成的最大 token 数量。
+- **服务器地址（`baseURL`）**：OpenAI 兼容 API 地址，需含 `/v1`。四个方言槽位的默认端口互不撞车：llama.cpp 8080、NInfer 8081、TabbyAPI 8082、oMLX 8083。地址不以 `/v1` 结尾时，设置页显示不阻断保存的行内提醒；仍可保存自定义路径，请求按所填地址原样发送。
+- **模型（`model`）**：服务端的模型标识或别名（如 `DeepSeek-V4.1-Flash` 或 `Qwen3.8-27B-MLX-8bit`），同时用作配置卡片与选择器名。
+- **API 密钥（`apiKey`）**：可选 bearer token。UI 输入默认掩码；留空时若设了 `DSH_LOCAL_QOL_API_KEY` 就用它，否则不发认证头。
+- **显示名称（`displayName`）**：仅 config/env；设置页保存清空，界面直接用模型 id。
+- **方言（`dialect`）**：`llamacpp`、`ninfer`、`tabbyapi`、`omlx`，决定 effort/预算的默认 wire 位置；`effortField`（`top` / `kwargs` / `both`）与 `budgetField`（`reasoning_budget_tokens` / `thinking_budget` / `none`）按请求覆盖位置。
+- **思考预算键**：`thinkingBudgets` 暴露键是 `low`、`medium`、`high`、`max`，另有隐藏 `xhigh` 别名；缺的高档用内置默认补；旧的三档 `xhigh` 顶档配置会展开到 `high` 与 `max`。
 
-#### 3. Thinking 思考预算
-- **思考预算档位（`thinkingBudgets`）**：模型在给出最终答案前在 `<think>` 标签内能思考的最大 token 数量：
-  - **Low（低）**：轻度思考，适合简单明确的任务（默认 4,096 tokens）。
-  - **Medium（中）**：平衡思考，适合日常编码与问答（默认 8,192 tokens）。
-  - **Extra High（超高）**：深度多步推理，适合复杂架构与疑难调试（默认 16,384 tokens）。
-- **默认档位（`defaultEffort`）**：默认启用的思考强度（`off`、`low`、`medium`、`xhigh`）。选 `off` 则完全关闭 thinking 模式，回复更快速直接。
-- **默认思考预算（`defaultThinkingBudget`）**：针对不支持逐请求切换档位的引擎（如 NInfer）使用的回退预算值。
+#### 2. 窗口、effort 与预算
 
-#### 4. 历史压缩与裁剪（Compaction）
-当会话过长接近上下文上限时，Harness 会将较早的历史压缩成摘要：
-- **压缩触发点（`compactThresholdPct`）**：自动压缩恰在窗口的该百分比处触发（滑杆默认 80）。设置页滑杆（50–90 区间）改完即生效、无需重启，落在下一个会话步骤；滑杆同时双向联动输出上限——拖动即重写该帽到"保证该点可落地的最大值"（墙护=帽的 1/4），于是每一格都是精确的真实触发点（标签旁显示对应的 token 点）。若某点所需的帽会低于 thinking 预算所需的容量，帽停在该底线、红字 checker 点出该点需要的帽值，保存被拦，直到手动调低某档预算。每档 thinking 预算（低/中/超高）与默认预算必须给正文在输出上限内留出至少 8192 token；设置页在预算输入下方实时显示各档正文可写的空间，不满足则拒绝保存并点名违规的线、字段和数字（与服务端写入护栏同源、同作用域）。守卫只评活数字：顶层与当前活动线；别的线存着坏组合不会拦你在这一页的保存，它会在选项行挂红点，直到在那一页被修正；保存只发顶层+活动线的稀疏补丁，其余线原样保留。压缩调用不受此挤占：其帽按窗口逐次推导。当前用量看聊天页顶部的上下文计量。
-- **图片处理（`summarize.images`）**：
-  - `strip`（推荐）：在旧轮次中移除大图并替换为简短占位文本，大幅节省上下文空间。
-  - `keep`：在历史中保留原图。
-- **保留近期思考（`summarize.keepTurns`）**：压缩时保留最近多少轮助手的完整 `<think>` 思考过程（默认 5 轮）。更早轮次的思考过程会被裁掉（通常只需最终操作结果，无需保留早期心路历程）。填 `0` = 全部剥离。
-- **工具输出截断（`summarize.toolChars`）**：历史中单次工具输出（如大段终端日志或文件读取）保留的最大字符数（默认 2000 字），防止巨量日志挤占宝贵的上下文。填 `0` = 关闭截断。
-- **摘要帽比例（`summarize.capRatio`）**：逐次推导摘要输出帽时预留的"checkpoint/prefill"比例（默认 0.75，允许 0.1~2，见上文压缩后端）。设置页不提供输入：这是给 checkpoint 异常冗长或简短的模型留的 patch/环境变量字段。
+- **上下文窗口（`contextWindow`）**：prompt + response 总容量，DSH 用它做压力压缩与上下文计量。
+- **输出上限（`maxTokens`）**：单轮最多生成多少 token；thinking 与可见回答共用。思考预算随正常请求发送时（`effortControl !== false` 且 `budgetField !== 'none'`），每档预算与 `defaultThinkingBudget` 必须在帽下至少留 8192 token；保存与服务端校验共用此规则并拒绝违规组合。关闭预算帽或设 `budgetField: 'none'` 时，休眠预算不发送，也不拦保存。
+- **思考预算上限（`effortControl`）**：默认 `true`。档位选择器始终暴露。开 = 发送所选映射 effort 名和该档 reasoning budget 上限；关 = 仍发送所选 effort 名与 `enable_thinking: true`，但不发 budget 上限，思考只受输出上限约束；压缩/标题辅助调用始终强制 thinking off。
+- **思考预算（`thinkingBudgets`）**：默认 low 2048 / medium 4096 / high 8192 / max 16384。
+- **默认档位（`defaultEffort`）**：默认 `medium`；off/low/medium/high/max（旧 xhigh 归 max）。仅 config/env，因为逐轮档位由 composer 选。
+- **默认思考预算（`defaultThinkingBudget`）**：申报的服务端 thinking 上限，计入预算空间护栏；仅配置，不上线。
+- **手动 Effort 映射（`thinkingLevelMap`）**：稀疏的档位到 wire 名覆盖，预算上限开关关闭时仍生效；只改实际发送的 effort 名，上限开着时思考预算仍取所选档位自己的预算。空项 = 自动映射。UI 显式写全部暴露键（可空）以清掉旧覆盖。
 
-#### 5. 按线独立记忆
-设置 tab 为每种方言（`llamacpp`、`omlx`、`ninfer`、`tabbyapi`）保留独立的配置记忆。切换方言单选框会自动恢复该服务线的地址、模型名与窗口大小，无需反复重新填写。
+#### 3. 历史压缩与裁剪
+
+自动压力压缩在上下文快满时把旧历史压成摘要：
+
+- **压缩触发点（`compactTriggerAuto`、`compactTriggerTokens`）**：独立的绝对 token 数。auto（`compactTriggerAuto: true` 且无手动值）推导 `G = wallGuard(W, O)`、`R = max(ceil(0.15×W), min(16384, ceil(0.25×W)), O+G)`、`T = W−R`，且 `T ≤ W−O−G`。手动用 `compactTriggerTokens` 填正数，最大 `W−O−G`。窗口、输出上限、预算和触发点互相独立，改一个不重写其他字段。几何无解或手动越界红字拒绝保存；低于上下文窗口 50% 但有效的触发只上黄条、允许保存。旧 `compactThresholdPct`（50..99）仍可读，并换算成它当年实际生效的等价手动 token。
+- **逐次摘要帽**：`min(window − 裁剪后 prefill − 2048, max(floor, capRatio × 裁剪后 prefill))`；`floor` = 压缩行的 `maxTokens` 与该服务器输出上限中较大者。几何无解的 prefill 在调用前拒绝。
+- **摘要保留图片（`summarize.images`）**：`strip` 把预填充图片换文本占位符（视觉模型卸载到 CPU 时推荐）；`keep` 保留。
+- **保留近期思考（`summarize.keepTurns`）**：摘要预填充只保留最近多少轮助手消息里的 thinking 块（可见回答、工具调用不动）；默认 5，`0` = 全剥。
+- **工具输出截断（`summarize.toolChars`）**：压缩历史里单次工具输出的字符帽；默认 2000，`0` = 关。
+- **摘要帽比例（`summarize.capRatio`）**：逐次推导摘要输出帽时按 checkpoint-to-prefill 预留；默认 0.75，范围 0.1..2。仅 patch/env。
 
 ## 已知限制
 
+- **UI 范围**：设置页是配置列表加一张共享编辑卡。方言、wire 字段路由、默认档位、申报思考上限、`includeUsage` 与 `capRatio` 都是 config/env 项，不是页内输入。旧 `lines` 结构留在 schema 里兼容旧 profile；设置页忽略它，默认配置保存时清空 `line` 选择器。
 - **TabbyAPI / oMLX 线的视觉 token 数未钉**：这些线上 token meter 报图片容量未知（请求本身正常，只影响预检容量投影）。
-- **preset 接缝是 web 面功能**：headless profile 不挂 `agent-presets` 行；provider 路由（thinking 预算）两面都工作。
-- **摘要器内部行为依赖引擎版本**：wire 层规则（thinking off、完整输出帽）对所有引擎版本生效；引擎内部行为不在本插件控制之内。
+- **多模态 tool 消息是较新的 wire 形式**：带图的 tool 消息用含 `image_url` 的 content 数组。拒绝这种形式的服务器会返回 HTTP 错误并原样上抛（绝不静默丢图）。
+- **视觉预算拒绝可自愈**：NInfer 400 `media_budget_exceeded` 映射为 `CONTEXT_WINDOW_EXCEEDED`，溢出恢复会压缩并重试；单图反复超预算才作为错误上抛。
+- **preset 接缝是 web 面功能**：headless profile 不挂 `agent-presets` 行；provider 路由两面都工作。
+- **摘要器内部行为依赖引擎版本**：wire 层规则（thinking off、完整输出帽、拒绝无解运行）由本插件保证；引擎内部行为不在插件控制之内。
 
 ## 更新
 
 ```sh
-dsh plugin --profile web update dsh-qwen38-local-qol
+dsh plugin --profile web update dsh-local-qol
 ```
 
-`github:` 依赖按精确 commit 解析。若 profile 锁文件仍钉在首次安装时的 commit，改 spec（更新的 `#tag`，或去掉 fragment 跟随 main）后在 profile 目录重跑 `pnpm install`。更新不触碰声明的 preset 与设置节。
+`github:` 依赖按精确 commit 解析。若 profile 锁文件仍钉在首次安装时的 commit，改 spec（更新的 `#tag`，或去掉 fragment 跟随 `main`）后在 profile 目录重跑 `pnpm install`。更新不触碰声明的 preset 与设置节。
 
 ## 卸载
 
-1. `dsh plugin --profile web remove dsh-qwen38-local-qol`
-2. 重启 `dsh web` —— qwen38 preset 声明与默认都挂在插件的 bundle patch 上，随插件一起消失。
+1. `dsh plugin --profile web remove dsh-local-qol`
+2. 重启 `dsh web`；`local` preset 声明与默认都挂在插件的 bundle patch 上，随插件一起消失。
 
-会话历史、transcript、模型线、引擎都不是插件持有的状态。
+会话历史、transcript、服务器配置与推理引擎都不是插件持有的状态。
 
 ## 开发
 
@@ -303,7 +396,7 @@ pnpm test
 pnpm run build:client   # 改完 src/client* 后重建 lib/client.js
 ```
 
-宿主半边 = 带 JSDoc 的裸 ESM JavaScript；浏览器半边由 `scripts/build-client.mjs` 构建并以已提交的 `lib/client.js` 出货。设计细节：[DESIGN.md](DESIGN.md)。
+宿主半边 = 带 JSDoc 的裸 ESM JavaScript；浏览器半边由 `scripts/build-client.mjs` 构建并以已提交的 `lib/client.js` 出货。preset patch 是 `presets/local.patch.yml`（`./presets/qwen38.patch.yml` 导出别名指向同一文件，兼容旧工具）。设计细节：[DESIGN.md](DESIGN.md)。
 
 ## 许可
 
