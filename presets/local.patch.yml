@@ -1,13 +1,14 @@
-# Local mode agent preset. The session-bound preset id is `local` (renamed
-# from the qwen38-era id in v0.4.0; sessions created before that need the
-# preset field migrated from `qwen38` to `local`). The loader row id is
-# `preset-local`; @deepseek-ai/dsh-agent-preset is the host's preset
-# implementation plugin; the compact short display name is Local mode.
+# Local mode agent preset. The session-bound preset id stays `qwen38` for
+# upgrade compatibility with existing v0.3.x sessions; only the display name
+# is Local mode. The old `qwen38-qol` id and the interim v0.4.0 `local` id are
+# normalized to `qwen38` by scripts/migrate-session-preset.mjs. The loader row
+# id is `preset-local`; @deepseek-ai/dsh-agent-preset is the host's preset
+# implementation plugin.
 - insert:
     - id: preset-local
       name: '@deepseek-ai/dsh-agent-preset'
       config:
-        id: local
+        id: qwen38
         # Custom presets publish one fixed string (stock DSH has no
         # locale-aware custom metadata). The short English name fits the card
         # and session/composer labels; the description is one sentence per
@@ -152,8 +153,8 @@
             name: '@deepseek-ai/dsh-plugin-market/tools'
             disabled: true
 
-# Point the profile's preset registry default at local for new sessions.
+# Point the profile's preset registry default at qwen38 for new sessions.
 # The user's selection in Settings (volatile selectedDefault) always wins.
 - id: agent-preset-registry
   config:
-    default: local
+    default: qwen38

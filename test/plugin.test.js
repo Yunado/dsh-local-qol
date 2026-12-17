@@ -332,8 +332,10 @@ test('preset patch: references only prompt variables the host still registers', 
 
 test('preset patch: publishes the fixed bilingual custom metadata for both audiences', () => {
   const preset = readFileSync(new URL('../presets/local.patch.yml', import.meta.url), 'utf8')
+  assert.match(preset, /^ {8}id: qwen38$/m)
   assert.match(preset, /name: Local mode\n/)
   assert.match(preset, /description: Local or remote OpenAI-compatible models, custom compaction for long sessions\. 本机或远程兼容模型，自定义压缩适配长会话。/)
+  assert.match(preset, /default: qwen38\n/)
 })
 
 test('preset patch: no references to host surfaces retired in 0.2.2-alpha.2', () => {
