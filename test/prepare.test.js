@@ -46,6 +46,7 @@ test('keepRecentReasoning: 0 strips all reasoning; model sources lose their repl
 })
 
 test('prepareSummaryRegion: strips images including nested in tool results', () => {
+  const stripKnobs = { ...DEFAULT_TRIM_KNOBS, images: 'strip' }
   const messages = [
     msg('user', [text('see'), image()]),
     msg('user', [toolResult('c1', 'x', false)]),
@@ -55,10 +56,10 @@ test('prepareSummaryRegion: strips images including nested in tool results', () 
       { type: 'tool-result', toolCallId: 'c2', content: [text('top'), image(), { type: 'tool-result', toolCallId: 'c3', content: [image()] }] },
     ]),
   ]
-  const prepared = prepareSummaryRegion(messages, DEFAULT_TRIM_KNOBS)
+  const prepared = prepareSummaryRegion(messages, stripKnobs)
   assert.deepEqual(prepared[0].content, [text('see'), { type: 'text', text: '[image: a.png 100x50]' }])
 
-  const preparedNested = prepareSummaryRegion(nested, DEFAULT_TRIM_KNOBS)
+  const preparedNested = prepareSummaryRegion(nested, stripKnobs)
   const outer = preparedNested[0].content[0]
   assert.deepEqual(outer.content[1], { type: 'text', text: '[image: a.png 100x50]' })
   assert.deepEqual(outer.content[2].content[0], { type: 'text', text: '[image: a.png 100x50]' })
@@ -73,7 +74,7 @@ test('prepareSummaryRegion: keep images when configured', () => {
 test('prepareSummaryRegion: 0.2.0 tool-role messages get capped and stripped in place (unwrapped blocks)', () => {
   const long = 'y'.repeat(2600)
   const toolMessage = { role: 'tool', toolCallId: 'c1', content: [text(long), image()] }
-  const prepared = prepareSummaryRegion([toolMessage], DEFAULT_TRIM_KNOBS)
+  const prepared = prepareSummaryRegion([toolMessage], { ...DEFAULT_TRIM_KNOBS, images: 'strip' })
   assert.equal(prepared[0].role, 'tool')
   const capped = prepared[0].content[0].text
   assert.equal(capped.length, 2000 + '\n… [600 more chars elided]'.length)
@@ -101,8 +102,8 @@ test('prepareSummaryRegion: toolChars 0 disables capping', () => {
 test('resolveTrimKnobs: defaults and env parsing', () => {
   assert.deepEqual(resolveTrimKnobs({}), DEFAULT_TRIM_KNOBS)
   assert.deepEqual(
-    resolveTrimKnobs({ DSH_QWEN38_SUMMARIZE_IMAGES: 'keep', DSH_QWEN38_SUMMARIZE_KEEP_TURNS: '2', DSH_QWEN38_SUMMARIZE_TOOL_CHARS: '100' }),
-    { images: 'keep', keepTurns: 2, toolChars: 100, capRatio: 0.75 },
+    resolveTrimKnobs({ DSH_QWEN38_SUMMARIZE_IMAGES: 'strip', DSH_QWEN38_SUMMARIZE_KEEP_TURNS: '2', DSH_QWEN38_SUMMARIZE_TOOL_CHARS: '100' }),
+    { images: 'strip', keepTurns: 2, toolChars: 100, capRatio: 0.75 },
   )
   assert.deepEqual(
     resolveTrimKnobs({ DSH_QWEN38_SUMMARIZE_IMAGES: 'bogus', DSH_QWEN38_SUMMARIZE_KEEP_TURNS: 'x', DSH_QWEN38_SUMMARIZE_TOOL_CHARS: '-3' }),

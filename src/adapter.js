@@ -129,9 +129,10 @@ function buildEffortMapping(names) {
 
 /**
  * Built-in per-family wire mapping used when no manual thinkingLevelMap entry
- * and no discovered supported list exist: DeepSeek/GLM fold medium onto high
- * (their documented wire tiers), Qwen3.8 templates cap high/xhigh/max at xhigh,
- * Qwen4 and generic OpenAI-compatible models pass standard names through.
+ * and no discovered supported list exist: DeepSeek/GLM fold medium onto high;
+ * Qwen3.8 caps high/xhigh/max at xhigh; Qwen4 exposes only xhigh/high/low/off,
+ * so medium folds onto high and max/xhigh onto xhigh; MiniMax M3.1 passes the
+ * standard ladder through; unlisted models fold xhigh/max onto high.
  * Manual mappings and discovered lists both take precedence over this hint.
  * @param model - configured server model id.
  * @returns wire-name map.
@@ -143,7 +144,10 @@ function familyEffortHint(model) {
   if (m.includes('qwen3.8') || m.includes('qwen3-8') || m.includes('qwen3_8')) {
     return { low: 'low', medium: 'medium', high: 'xhigh', xhigh: 'xhigh', max: 'xhigh' }
   }
-  if (m.includes('qwen4') || m.includes('minimax')) {
+  if (m.includes('qwen4')) {
+    return { low: 'low', medium: 'high', high: 'high', xhigh: 'xhigh', max: 'xhigh' }
+  }
+  if (m.includes('minimax')) {
     return { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' }
   }
   // Cline's custom/unlisted-model rule: only broadly supported effort values.

@@ -7,7 +7,7 @@
  *
  * Why: DSH resolves a resumed session's preset from its durable log (header
  * `agentPreset` plus `agent-preset/selected` events). Sessions recorded with
- * an id no longer published fail as agent-preset/not-found. qol v0.4.1 keeps
+ * an id no longer published fail as agent-preset/not-found. qol v0.4.1+ keeps
  * the stable `qwen38` preset id (only its display name is `Local mode`), so
  * ordinary v0.3.x sessions need no rewrite; only legacy ids are normalized.
  *

@@ -1,12 +1,12 @@
-# dsh-local-qol 设计稿（v0.4.1）
+# dsh-local-qol 设计稿（v0.4.2）
 
-> 最后更新：2026-12-17。本文只描述当前 v0.4.1 实现，旧 v0.2/v0.3 设计记录已移除。
+> 最后更新：2026-12-17。本文只描述当前 v0.4.2 实现，旧 v0.2/v0.3 设计记录已移除。
 
 ## 1. 定位与命名
 
 DSH 0.3.0 时代的本地 OpenAI 兼容 LLM 适配插件。零核心补丁、零 pi-ai patchfile，所有能力走插件公共缝：
 
-- npm 包名 `dsh-local-qol`，版本 `0.4.1`。
+- npm 包名 `dsh-local-qol`，版本 `0.4.2`。
 - 插件 `name = 'local-qol'`。
 - Provider 路由 id 默认仍是 `qwen38`（也可是配置里的 `provider` 数组）。保留这个旧 id 让存量会话、provider 引用和 `agent-default-model` 行继续解析。
 - 设置 namespace 仍是 `qwen38`，因为它是 profile 里的插件行 id；设置页自己的 slot id 是 `local-qol`。
@@ -123,13 +123,13 @@ DSH 0.3.0 时代的本地 OpenAI 兼容 LLM 适配插件。零核心补丁、零
   - `思考预算上限`（config key `effortControl`）开关，label/help 解释只控制 budget 帽；ON 时显示思考预算内联区（4 列 Field：low/medium/high/max），OFF 时隐藏预算并显示一句 output-cap 提示，手动映射仍保留。
   - 手动 Effort 映射内联区：开关标签 `手动指定发送名 / Set sent names manually`；无可见 legend，上排/下排解释只在 `?` tooltip；四档对齐输入中未改名的档位用 grey placeholder 显示自己的原名 `low / medium / high / max`，模型提示只预填真正改名的档位（同名映射留空）；预算仍取所选档位。
   - 压缩触发点：一行只读状态 `85% · ~891.3K / 1M`（`.qol-triggerStatusText`）；标题右侧裸开关，无可见“手动”标签；auto 时仅此状态，不显示上限；打开后仅 `.qol-slider` token 滑杆，状态随拇指实时更新，并在同一行右侧显示 `滑杆上限 N tokens`（`.qol-triggerMaxNote`）；无数字输入框、无滑杆右侧百分比。早压缩黄条在下方。
-  - 摘要保留图片 switch；保留最近几轮思考（`?` 说明只裁摘要 prefill 的 thinking，回答/工具调用不动，0 全剥）/ 工具结果字数帽 two-col。错误留在灰卡内 footer 上方。
+  - 摘要保留图片 switch（默认 ON；关 = 摘要预填充图片换文本占位符）；保留最近几轮思考（`?` 说明只裁摘要 prefill 的 thinking，回答/工具调用不动，0 全剥）/ 工具结果字数帽 two-col。错误留在灰卡内 footer 上方。
 - 底部操作栏：官方 Models 风格 sticky `.qol-footer`（在灰卡内底部、margin 0 -16 -14、padding 12 16、border-top 0.5 border-l2、背景 module-platform）；左侧 `Button variant="outline"` Cancel（回列表丢草稿），右侧 `Button variant="primary"` Save（提交后回列表显示保存提示），两者 busy 时禁用。无顶部返回链接。
 - 列表行操作：Edit 用官方 28px 描边紧凑按钮 `.qol-rowButton .qol-rowSecondary`（border-l3，hover interactive-bg-hover-solid）；Delete 用 `.qol-rowButton .qol-rowDanger`（红字透明底，hover interactive-bg-hover-danger）；禁用 opacity .4。
 
 ## 8. 迁移、升级与验证
 
 - preset id 迁移脚本处理 v3/v4 concatenated zstd frames，先结构预检 torn frame，再逐文件备份并只改 session header 的 `agentPreset` 和 `agent-preset/selected` 事件里的遗留 `qwen38-qol`/`local` 为 `qwen38`；保持首帧只含 header 行、原始尾换行，round-trip 校验，幂等。
-- 兼容：DSH 0.3.0-rc.2+ 用 v0.4.1；0.2.2-alpha.2..rc.5 用 v0.3.10；更老宿主用 v0.2.0。旧 profile 配置（顶层 + lines）解析兼容，普通 v0.3.x 会话保持 `qwen38` 不用迁移，仅很老的 `qwen38-qol` 会话需要归一。
+- 兼容：DSH 0.3.0-rc.2+ 用 v0.4.2；0.2.2-alpha.2..rc.5 用 v0.3.10；更老宿主用 v0.3.3/v0.2.0。旧 profile 配置（顶层 + lines）解析兼容，普通 v0.3.x 会话保持 `qwen38` 不用迁移，仅很老的 `qwen38-qol` 会话需要归一。
 - 测试：`node --test "test/**/*.test.js"` 覆盖 config/env/legacy、wire 各 dialect/effort/budget、adapter 路由/探测/重试/流协议、backend policies/trim/cap、client 校验/映射/profile API/配置落盘、built bundle smoke、preset 名册与迁移脚本。
 - v0.4 实测（2026-12-17）：`node --test "test/**/*.test.js"` 199/199 通过，`build-client` smoke 通过；真实 HTTP mock server 验证 custom profile 的 wire URL/model/effort/budget；真实 3090 UI 验证 Add/Edit/Delete、卡片/选择器显示与 composer 切换、auto/manual token 触发与状态行（~K/百分比）、早压缩黄条与越界拒绝保存。

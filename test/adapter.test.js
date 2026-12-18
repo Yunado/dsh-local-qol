@@ -653,6 +653,24 @@ test('stream: model-family hints map standard tiers when no manual map or discov
   assert.equal(high.at(-1).type, 'finish')
   assert.equal(sent.at(-1).reasoning_effort, 'xhigh')
   sent.length = 0
+  // Qwen4 supports only xhigh/high/low/off: medium folds to high, max folds to xhigh.
+  const qwen4 = new QwenLocalAdapter({ ...CONFIG, model: 'Qwen4-35B-A3B', dialect: 'llamacpp', effortField: 'top', thinkingLevelMap: {}, fetch })
+  for (const [effort, expected] of [['low', 'low'], ['medium', 'high'], ['high', 'high'], ['xhigh', 'xhigh'], ['max', 'xhigh']]) {
+    const chunks = []
+    for await (const chunk of qwen4.stream({ ...options(), reasoningEffort: effort })) chunks.push(chunk)
+    assert.equal(chunks.at(-1).type, 'finish')
+    assert.equal(sent.at(-1).reasoning_effort, expected)
+  }
+  sent.length = 0
+  // MiniMax M3.1 Flash supports the standard low/medium/high/xhigh/max ladder.
+  const minimax = new QwenLocalAdapter({ ...CONFIG, model: 'MiniMax-M3.1-Flash', dialect: 'llamacpp', effortField: 'top', thinkingLevelMap: {}, fetch })
+  for (const [effort, expected] of [['low', 'low'], ['medium', 'medium'], ['high', 'high'], ['xhigh', 'xhigh'], ['max', 'max']]) {
+    const chunks = []
+    for await (const chunk of minimax.stream({ ...options(), reasoningEffort: effort })) chunks.push(chunk)
+    assert.equal(chunks.at(-1).type, 'finish')
+    assert.equal(sent.at(-1).reasoning_effort, expected)
+  }
+  sent.length = 0
   const manual = new QwenLocalAdapter({ ...CONFIG, model: 'DeepSeek-V4.1-Flash', dialect: 'llamacpp', effortField: 'top', thinkingLevelMap: { medium: 'low' }, fetch })
   for await (const chunk of manual.stream({ ...options(), reasoningEffort: 'medium' })) { /* drain */ }
   assert.equal(sent.at(-1).reasoning_effort, 'low')

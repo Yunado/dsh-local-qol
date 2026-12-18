@@ -1,7 +1,7 @@
 {
   "name": "dsh-local-qol",
-  "version": "0.4.1",
-  "description": "DeepSeek Harness QoL plugin for local OpenAI-compatible LLM lines (Qwen3.8/Qwen4, DeepSeek, GLM and others): per-request thinking budgets and effort mapping on llama.cpp/basalt, NInfer, TabbyAPI and oMLX dialects, vision + tools, and a compaction backend whose summaries stop burning the output cap on thinking.",
+  "version": "0.4.2",
+  "description": "DeepSeek Harness QoL plugin for local OpenAI-compatible LLM lines (Qwen3.8/Qwen4, MiniMax, DeepSeek, GLM and others): per-request thinking budgets and effort mapping on llama.cpp/basalt, NInfer, TabbyAPI and oMLX dialects, vision + tools, and a compaction backend whose summaries stop burning the output cap on thinking.",
   "type": "module",
   "license": "MIT",
   "icon": "assets/icon.png",

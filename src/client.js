@@ -295,7 +295,8 @@ export function effortMapObject(map) {
 export function suggestedEffortMap(model) {
   const m = String(model ?? '').toLowerCase()
   if (m.includes('deepseek')) return { low: 'low', medium: 'high', high: 'high', xhigh: 'max', max: 'max' }
-  if (m.includes('qwen4')) return { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' }
+  if (m.includes('qwen4')) return { low: 'low', medium: 'high', high: 'high', xhigh: 'xhigh', max: 'xhigh' }
+  if (m.includes('minimax')) return { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' }
   if (m.includes('glm')) return { low: 'low', medium: 'high', high: 'high', xhigh: 'max', max: 'max' }
   if (m.includes('qwen3.8') || m.includes('qwen3-8') || m.includes('qwen3_8')) {
     return { low: 'low', medium: 'medium', high: 'xhigh', xhigh: 'xhigh', max: 'xhigh' }
@@ -374,7 +375,7 @@ export function toDraft(value) {
       ? (src.defaultEffort === 'xhigh' ? 'max' : src.defaultEffort)
       : 'medium',
     effortControl: src.effortControl !== false,
-    images: summarize.images ?? 'strip',
+    images: summarize.images ?? 'keep',
     keepTurns: String(summarize.keepTurns ?? 5),
     toolChars: String(summarize.toolChars ?? 2000),
     triggerAuto,

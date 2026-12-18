@@ -11,8 +11,8 @@
 
 /** Trim policy for the summarizer prefill. */
 export const DEFAULT_TRIM_KNOBS = Object.freeze({
-  /** `'strip'` reduces image blocks to text placeholders; `'keep'` retains them. */
-  images: 'strip',
+  /** `'keep'` retains images (default); `'strip'` reduces them to text placeholders. */
+  images: 'keep',
   /** Assistant turns at the region tail whose reasoning blocks are kept; older reasoning is stripped. */
   keepTurns: 5,
   /** Per-tool-result character cap; larger results are elided. `0` disables. */
