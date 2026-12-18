@@ -581,9 +581,20 @@ export class QwenLocalAdapter extends LlmAdapter {
   async #post(url, options, imageDataUrls, selection, routing = null) {
     const config = this.#effectiveConfig(selection, routing)
     try {
+      const headers = requestHeaders(attributionHeaders(), config.apiKey || undefined)
+      // Optional session affinity hint for local or gateway backends that
+      // recognize x-session-id. Ordinary chat calls and auto-review carry the
+      // raw session id; auxiliary calls and requests without one omit it.
+      if (
+        options.sessionId !== undefined &&
+        options.sessionId !== null &&
+        (options.purpose === undefined || options.purpose === 'auto-review')
+      ) {
+        headers['x-session-id'] = String(options.sessionId)
+      }
       return await this.#fetch(url, {
         method: 'POST',
-        headers: requestHeaders(attributionHeaders(), config.apiKey || undefined),
+        headers,
         body: JSON.stringify(buildQwenBody(options, selection.wireModel, config, imageDataUrls, selection.wireModel)),
         signal: options.signal,
       })
