@@ -26,7 +26,7 @@
  * @module dsh-local-qol/client
  */
 import * as React from 'react'
-import { Button, Input, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, Input, StateDot, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   TEXT_RESERVE_TOKENS,
   autoCompactTriggerTokens,
@@ -40,6 +40,9 @@ import {
 /** The settings namespace this tab edits: the plugin row's profile-entry id. The row id stays the legacy `qwen38` so deployed profiles and provider routes keep resolving; the UI and preset are generalized. */
 const NS = 'qwen38'
 
+/** Session-bound agent preset id whose card name is Local mode. */
+const PRESET_ID = 'qwen38'
+
 /** Password-reveal icons: an open eye while revealed, a slashed eye while concealed. */
 const EYE_OPEN = React.createElement('svg', { width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', ariaHidden: true },
   React.createElement('path', { d: 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z' }),
@@ -52,6 +55,10 @@ const COPY = {
   en: {
     title: 'Local LLM',
     intro: 'Manage local or remote OpenAI-compatible model profiles.',
+    localPresetActive: 'Local mode is the current default agent preset. New sessions use it.',
+    localPresetOther: 'Local mode is available, but the current default agent preset is "{default}". New sessions use {default}; select Local mode on the Agent presets page to enable it.',
+    localPresetUnknown: 'The current default agent preset could not be read. Check the badge on the Agent presets page.',
+    localPresetMissing: 'Local mode is not registered in the current preset roster. Reinstall or update the plugin, then restart dsh web.',
     addProfile: 'Add local profile',
     edit: 'Edit',
     remove: 'Delete',
@@ -113,6 +120,10 @@ const COPY = {
   zh: {
     title: '本地模型',
     intro: '管理本机或远程的 OpenAI 兼容模型配置。',
+    localPresetActive: 'Local mode 是当前默认的 Agent 预设，新会话会使用它。',
+    localPresetOther: 'Local mode 可用，但当前默认的 Agent 预设是 "{default}"。新会话会使用 {default}；在 Agent 预设页选择 Local mode 即可启用。',
+    localPresetUnknown: '暂时读不到当前默认的 Agent 预设，请以 Agent 预设页的徽标为准。',
+    localPresetMissing: '当前 preset 名册中没有注册 Local mode。请重装或更新插件后重启 dsh web。',
     addProfile: '添加本地配置',
     edit: '编辑',
     remove: '删除',
@@ -171,6 +182,35 @@ const COPY = {
     budgetCapLine: '{line} 线：{term}（{budget}）在输出上限 {cap} 下只给回答留了 {room} tokens，至少需保留 8192（思考和回答共用该上限）。请下调该预算或提高该线上限。',
     remoteError: '设置请求失败：',
   },
+}
+
+/**
+ * The StateDot state of the Local mode preset status line.
+ * @param status - `{ hasLocalPreset, localIsDefault, defaultPreset }` or null/undefined when unreadable.
+ * @returns `'done'` when Local mode is default, `'warning'` when another preset is default or Local mode is absent, else `'idle'`.
+ */
+export function localPresetStatusState(status) {
+  if (status === undefined || status === null) return 'idle'
+  if (status.localIsDefault === true) return 'done'
+  if (status.hasLocalPreset === false) return 'warning'
+  if (typeof status.defaultPreset === 'string' && status.defaultPreset !== '') return 'warning'
+  return 'idle'
+}
+
+/**
+ * The status sentence for the Local mode preset wiring line.
+ * @param status - `{ hasLocalPreset, localIsDefault, defaultPreset }` or null/undefined when unreadable.
+ * @param t - the active locale copy.
+ * @returns the localized status sentence.
+ */
+export function localPresetStatusCopy(status, t) {
+  if (status === undefined || status === null) return t.localPresetUnknown
+  if (status.hasLocalPreset === false) return t.localPresetMissing
+  if (status.localIsDefault === true) return t.localPresetActive
+  if (typeof status.defaultPreset === 'string' && status.defaultPreset !== '') {
+    return t.localPresetOther.replaceAll('{default}', status.defaultPreset)
+  }
+  return t.localPresetUnknown
 }
 
 /** One editable field row: the host field pattern, a 12px label over a control. */
@@ -495,7 +535,7 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
   const t = COPY[locale]
   const [state, setState] = React.useState({
     status: 'loading', error: null, guardError: null, view: null, draft: null,
-    page: 'list', editingId: null, busy: false, notice: null, confirmDelete: null,
+    agentPresets: null, page: 'list', editingId: null, busy: false, notice: null, confirmDelete: null,
   })
   // Password-style display for the API key: masked by default, the eye button
   // toggles between revealing and concealing the stored value.
@@ -516,7 +556,7 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
     let alive = true
     load().then((result) => {
       if (!alive) return
-      if (result.ok) setState({ status: 'ready', error: null, guardError: null, view: result.value, draft: null, page: 'list', editingId: null, busy: false, notice: null, confirmDelete: null })
+      if (result.ok) setState({ status: 'ready', error: null, guardError: null, view: result.value, draft: null, agentPresets: result.agentPresets ?? null, page: 'list', editingId: null, busy: false, notice: null, confirmDelete: null })
       else setState({ status: 'error', error: result.ok === false && result.error === 'ns-missing' ? t.notFound : result.error, view: null, draft: null, page: 'list', editingId: null, busy: false, notice: null, confirmDelete: null })
     }).catch((error) => {
       if (!alive) return
@@ -564,7 +604,7 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
       }))
     } else if (result.code === 'settings-conflict') {
       const fresh = await load()
-      if (fresh.ok) setState({ status: 'ready', error: t.conflict, guardError: null, view: fresh.value, draft: null, page: 'list', editingId: null, busy: false, notice: null, confirmDelete: null })
+      if (fresh.ok) setState({ status: 'ready', error: t.conflict, guardError: null, view: fresh.value, draft: null, agentPresets: fresh.agentPresets ?? null, page: 'list', editingId: null, busy: false, notice: null, confirmDelete: null })
       else setState((s) => ({ ...s, busy: false, error: t.remoteError + fresh.error, confirmDelete: null }))
     } else {
       setState((s) => ({ ...s, busy: false, error: t.remoteError + result.error, confirmDelete: null }))
@@ -630,7 +670,7 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
       }))
     } else if (result.code === 'settings-conflict') {
       const fresh = await load()
-      if (fresh.ok) setState({ status: 'ready', error: t.conflict, guardError: null, view: fresh.value, draft: null, page: 'list', editingId: null, busy: false, notice: null, confirmDelete: null })
+      if (fresh.ok) setState({ status: 'ready', error: t.conflict, guardError: null, view: fresh.value, draft: null, agentPresets: fresh.agentPresets ?? null, page: 'list', editingId: null, busy: false, notice: null, confirmDelete: null })
       else setState((s) => ({ ...s, busy: false, error: t.remoteError + fresh.error }))
     } else {
       setState((s) => ({ ...s, busy: false, error: t.remoteError + result.error }))
@@ -644,6 +684,10 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
     return React.createElement('div', { className: 'qol' }, state.error)
   }
   const { view } = state
+  const presetStatus = React.createElement('div', { className: 'qol-statusRow', role: 'status' },
+    React.createElement(StateDot, { state: localPresetStatusState(state.agentPresets), className: 'qol-statusDot' }),
+    React.createElement('span', null, localPresetStatusCopy(state.agentPresets, t)),
+  )
   if (state.page === 'list' || state.draft === null) {
     const value = view.value ?? {}
     const profiles = value.profiles !== null && typeof value.profiles === 'object' && !Array.isArray(value.profiles)
@@ -664,6 +708,7 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
         React.createElement('h2', { className: 'qol-title' }, t.title),
         React.createElement('p', { className: 'qol-intro' }, t.intro),
       ),
+      presetStatus,
       notice === null ? null : React.createElement('p', { className: 'qol-notice', role: 'status' }, notice),
       React.createElement('div', { className: 'qol-profileList' },
         cards.map((card) => React.createElement('div', { key: card.id, className: 'qol-profileCard' },
@@ -768,6 +813,7 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
       React.createElement('h2', { className: 'qol-title' }, t.title),
       React.createElement('p', { className: 'qol-intro' }, t.intro),
     ),
+    presetStatus,
     React.createElement('div', { className: 'qol-editor' },
       React.createElement(Field, { label: t.baseURL, help: t.baseURLHint },
         React.createElement(Input, { className: 'qol-input', value: draft.baseURL, onChange: (e) => { setDraft({ baseURL: e.target.value }) } }),
@@ -997,7 +1043,30 @@ export function apply(ctx) {
           if (response.ok !== true) return { ok: false, error: response.error.message }
           const view = response.value.namespaces.find((entry) => entry.ns === NS)
           if (view === undefined) return { ok: false, error: 'ns-missing' }
-          return { ok: true, value: view }
+          // The preset roster service is optional here, so read it with the
+          // strict `ctx.get` (the scoped ctx proxy hides undeclared services).
+          // The row marked isDefault is the same fact the Agent presets page
+          // shows; an absent service or refusal leaves the status neutral.
+          let agentPresets = null
+          try {
+            const rosterService = typeof ctx.get === 'function'
+              ? (ctx.get('remote.agentPresets') ?? ctx.get('remote.agent-presets'))
+              : undefined
+            if (rosterService !== undefined) {
+              const roster = await rosterService.list()
+              if (roster?.ok === true && Array.isArray(roster.value?.presets)) {
+                const presets = roster.value.presets
+                const localRow = presets.find((row) => row?.id === PRESET_ID)
+                const defaultRow = presets.find((row) => row?.isDefault === true)
+                agentPresets = {
+                  hasLocalPreset: localRow !== undefined,
+                  localIsDefault: localRow?.isDefault === true,
+                  defaultPreset: defaultRow?.id ?? null,
+                }
+              }
+            }
+          } catch { /* roster read failed; keep the status neutral */ }
+          return { ok: true, value: view, agentPresets }
         },
         save: async (view, patch) => {
           const response = await ctx.remote.settings.update(NS, patch, view.revision)

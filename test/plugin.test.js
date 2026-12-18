@@ -316,6 +316,19 @@ test('package metadata: the bundle ships the generalized local preset path with 
   assert.equal(pkg.exports['./presets/qwen38.patch.yml'], './presets/local.patch.yml')
 })
 
+test('package metadata: DSH compatibility covers the published 0.3.0 prerelease interval', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(pkg.version, '0.4.3')
+  assert.equal(pkg.engines.dsh, '>=0.3.0-alpha.1 <0.4.0-0')
+  // Hosts at 0.3.0-alpha.1 ship alpha.4 vendor packages and alpha.1 dsh packages;
+  // these lower bounds keep peer ranges aligned with that first 0.3.0 tag.
+  assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], '^4.2.0-alpha.4')
+  assert.equal(pkg.peerDependencies['@deepseek-ai/cosmokit'], '^1.10.0-alpha.4')
+  assert.equal(pkg.peerDependencies['@deepseek-ai/schemastery'], '^3.20.0-alpha.4')
+  assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-compaction-basic'], '^0.3.0-alpha.1')
+  assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-llm'], '^0.3.0-alpha.1')
+})
+
 test('preset patch: references only prompt variables the host still registers', () => {
   // The prompt renderer retired the built-in {{cwd}} variable in host
   // 0.2.1-alpha.1 and a lingering reference fails request assembly

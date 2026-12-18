@@ -26,6 +26,14 @@ function fakeCtx(overrides = {}) {
   const describeCalls = []
   const updateCalls = []
   const mutateCalls = []
+  const rosterService = overrides.agentPresets === null
+    ? undefined
+    : (overrides.agentPresets ?? {
+        list: async () => ({
+          ok: true,
+          value: { presets: [{ id: 'standard', isDefault: false }, { id: 'qwen38', isDefault: true }] },
+        }),
+      })
   const state = {
     namespaces: [{
       ns: 'qwen38',
@@ -57,6 +65,9 @@ function fakeCtx(overrides = {}) {
     slots: {
       inject(_name, callback) { callback() },
       register(_options, _component) {},
+    },
+    get(name) {
+      return name === 'remote.agentPresets' ? rosterService : undefined
     },
     remote: {
       settings: {
@@ -161,6 +172,80 @@ test('client: the inject face loads the namespace view and writes with the held 
   assert.equal(updateCalls[0].ns, 'qwen38')
   assert.equal(updateCalls[0].revision, 7)
   assert.equal(updateCalls[0].patch.model, 'new-alias')
+})
+
+test('client: load reads the optional agentPresets roster without hard-injecting it', async () => {
+  const { ctx } = fakeCtx()
+  let captured = null
+  ctx.slots.register = (option) => { captured = option.inject() }
+  client.apply(ctx)
+  const loaded = await captured.load()
+  assert.equal(loaded.ok, true)
+  assert.deepEqual(loaded.agentPresets, {
+    hasLocalPreset: true,
+    localIsDefault: true,
+    defaultPreset: 'qwen38',
+  })
+  // The optional roster must not become a required load-time dependency.
+  assert.deepEqual(client.inject, ['slots', 'locale', 'remote', 'remote.settings'])
+})
+
+test('client: load marks Local mode available but not default when another preset is selected', async () => {
+  const { ctx } = fakeCtx({
+    agentPresets: {
+      list: async () => ({
+        ok: true,
+        value: { presets: [{ id: 'qwen38', isDefault: false }, { id: 'standard', isDefault: true }] },
+      }),
+    },
+  })
+  let captured = null
+  ctx.slots.register = (option) => { captured = option.inject() }
+  client.apply(ctx)
+  const loaded = await captured.load()
+  assert.deepEqual(loaded.agentPresets, {
+    hasLocalPreset: true,
+    localIsDefault: false,
+    defaultPreset: 'standard',
+  })
+})
+
+test('client: an absent or failing preset roster keeps the status neutral', async () => {
+  for (const overrides of [
+    { agentPresets: null },
+    { agentPresets: { list: async () => { throw new Error('roster offline') } } },
+    { agentPresets: { list: async () => ({ ok: false, error: { message: 'forbidden' } }) } },
+  ]) {
+    const { ctx } = fakeCtx(overrides)
+    let captured = null
+    ctx.slots.register = (option) => { captured = option.inject() }
+    client.apply(ctx)
+    const loaded = await captured.load()
+    assert.equal(loaded.ok, true)
+    assert.equal(loaded.agentPresets, null)
+  }
+})
+
+test('preset status helpers: done when Local mode is default, warning for another default or missing, neutral when unreadable', () => {
+  const copy = {
+    localPresetActive: 'active',
+    localPresetOther: 'other {default} and again {default}',
+    localPresetUnknown: 'unknown',
+    localPresetMissing: 'missing',
+  }
+  const active = { hasLocalPreset: true, localIsDefault: true, defaultPreset: 'qwen38' }
+  const other = { hasLocalPreset: true, localIsDefault: false, defaultPreset: 'standard' }
+  const missing = { hasLocalPreset: false, localIsDefault: false, defaultPreset: 'standard' }
+  assert.equal(client.localPresetStatusState(active), 'done')
+  assert.equal(client.localPresetStatusCopy(active, copy), 'active')
+  assert.equal(client.localPresetStatusState(other), 'warning')
+  assert.equal(client.localPresetStatusCopy(other, copy), 'other standard and again standard')
+  assert.equal(client.localPresetStatusState(missing), 'warning')
+  assert.equal(client.localPresetStatusCopy(missing, copy), 'missing')
+  assert.equal(client.localPresetStatusState(null), 'idle')
+  assert.equal(client.localPresetStatusCopy(null, copy), 'unknown')
+  assert.equal(client.localPresetStatusState({ hasLocalPreset: true, localIsDefault: false, defaultPreset: null }), 'idle')
+  assert.equal(client.localPresetStatusCopy({ hasLocalPreset: true, localIsDefault: false, defaultPreset: null }, copy), 'unknown')
 })
 
 test('client: a stale-revision write answers a conflict the caller can re-load', async () => {

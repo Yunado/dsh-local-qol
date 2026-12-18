@@ -1,12 +1,12 @@
-# dsh-local-qol 设计稿（v0.4.2）
+# dsh-local-qol 设计稿（v0.4.3）
 
-> 最后更新：2026-12-17。本文只描述当前 v0.4.2 实现，旧 v0.2/v0.3 设计记录已移除。
+> 最后更新：2026-12-17。本文只描述当前 v0.4.3 实现，旧 v0.2/v0.3 设计记录已移除。
 
 ## 1. 定位与命名
 
 DSH 0.3.0 时代的本地 OpenAI 兼容 LLM 适配插件。零核心补丁、零 pi-ai patchfile，所有能力走插件公共缝：
 
-- npm 包名 `dsh-local-qol`，版本 `0.4.2`。
+- npm 包名 `dsh-local-qol`，版本 `0.4.3`。
 - 插件 `name = 'local-qol'`。
 - Provider 路由 id 默认仍是 `qwen38`（也可是配置里的 `provider` 数组）。保留这个旧 id 让存量会话、provider 引用和 `agent-default-model` 行继续解析。
 - 设置 namespace 仍是 `qwen38`，因为它是 profile 里的插件行 id；设置页自己的 slot id 是 `local-qol`。
@@ -130,6 +130,6 @@ DSH 0.3.0 时代的本地 OpenAI 兼容 LLM 适配插件。零核心补丁、零
 ## 8. 迁移、升级与验证
 
 - preset id 迁移脚本处理 v3/v4 concatenated zstd frames，先结构预检 torn frame，再逐文件备份并只改 session header 的 `agentPreset` 和 `agent-preset/selected` 事件里的遗留 `qwen38-qol`/`local` 为 `qwen38`；保持首帧只含 header 行、原始尾换行，round-trip 校验，幂等。
-- 兼容：DSH 0.3.0-rc.2+ 用 v0.4.2；0.2.2-alpha.2..rc.5 用 v0.3.10；更老宿主用 v0.3.3/v0.2.0。旧 profile 配置（顶层 + lines）解析兼容，普通 v0.3.x 会话保持 `qwen38` 不用迁移，仅很老的 `qwen38-qol` 会话需要归一。
+- 兼容：DSH 0.3.0-alpha.1..0.3.x（<0.4.0）用 v0.4.3（接口在已发布 alpha.1 与 rc.1..rc.4 上核对；仅 rc.2 实测运行）；0.2.2-alpha.2..rc.5 用 v0.3.10；更老宿主用 v0.3.3/v0.2.0。旧 profile 配置（顶层 + lines）解析兼容，普通 v0.3.x 会话保持 `qwen38` 不用迁移，仅很老的 `qwen38-qol` 会话需要归一。
 - 测试：`node --test "test/**/*.test.js"` 覆盖 config/env/legacy、wire 各 dialect/effort/budget、adapter 路由/探测/重试/流协议、backend policies/trim/cap、client 校验/映射/profile API/配置落盘、built bundle smoke、preset 名册与迁移脚本。
 - v0.4 实测（2026-12-17）：`node --test "test/**/*.test.js"` 199/199 通过，`build-client` smoke 通过；真实 HTTP mock server 验证 custom profile 的 wire URL/model/effort/budget；真实 3090 UI 验证 Add/Edit/Delete、卡片/选择器显示与 composer 切换、auto/manual token 触发与状态行（~K/百分比）、早压缩黄条与越界拒绝保存。

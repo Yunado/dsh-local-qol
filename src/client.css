@@ -42,6 +42,19 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+.qol-statusRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.qol-statusDot {
+  flex: none;
+  margin-top: 4px;
+}
+
 /* Provider editor surface (ModelsSection .editor): module fill on the panel,
    radius-lg, 14px top/bottom + 16px inline padding, 14px field rhythm. */
 .qol-editor {
