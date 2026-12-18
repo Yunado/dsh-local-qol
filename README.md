@@ -78,7 +78,7 @@ v0.4.4 keeps the stable `qwen38` preset id and only renames its card to `Local m
    ```
 
    Optional arguments: `[sessionsDir] [backupDir]`. The script rewrites only the session header `agentPreset` and `agent-preset/selected` events from legacy `qwen38-qol` (or interim v0.4.0 `local`) to canonical `qwen38`; provider ids, model ids and request bodies are untouched. Sessions already recording `qwen38` stay byte-identical. It handles v3 and v4 concatenated Zstandard logs, preserves the DSH first-frame header-only invariant and original trailing newline, backs up each file before overwrite, round-trip verifies, is idempotent, and refuses a torn frame before changing anything. It does **not** edit your profile config; step 5 is separate.
-7. **Start `dsh web`**. Verify Agent presets shows `Local mode` (`qwen38`) as default, Settings → 本地模型 opens the profile list with the legacy Default card, and an old session can resume. Add or edit custom profiles there if wanted.
+7. **Start `dsh web`**. Verify Agent presets shows `Local mode` (`qwen38`) as default, Settings → Local LLM opens the profile list with the legacy Default card, and an old session can resume. Add or edit custom profiles there if wanted.
 8. **Rollback**: stop `dsh web`, restore the backed-up profile files and the session backup, repin the previous plugin tag, restart. The migration script's backups are under `<DSH_HOME>/session-preset-migration-backup/`.
 
 ![the declared Local mode preset on the Agent presets page](<docs/preset-en-v040.png>)
@@ -98,25 +98,25 @@ v0.4.4 keeps the stable `qwen38` preset id and only renames its card to `Local m
 
 ## The settings tab
 
-DSH Settings → **Local LLM** (中文: 设置 → **本地模型**):
+DSH Settings → **Local LLM**:
 
 Opening a profile shows it in the shared card editor; the capture below has **Advanced settings**, **Manual trigger** and **Set sent names manually** enabled for illustration:
 
 ![the expanded Local LLM profile editor, Advanced settings open](<docs/tab-edit-en-v040.png>)
 
-- The opening profile list shows each saved server as a compact card: profile title, **默认配置 / Default** tag on the legacy top-level profile, its base URL (node address), **编辑 / Edit** (official Models-style compact outlined button), and **删除 / Delete** (compact red text button) on custom profiles. The legacy default cannot be deleted; deleting a custom profile asks for confirmation.
-- The dashed **+ 添加本地配置 / Add local profile** entry below the list opens a blank starter draft. **编辑 / Edit** opens that profile in the shared card editor: a filled `--dsw-alias-bg-module-platform` grey editing surface exactly like the official Models editor, with no top back link.
-- The card's primary fields are **服务器地址 / Server base URL** and **模型 / Model**. The model id doubles as the profile card and selector name; UI saves clear `displayName`. The legacy default saves the top-level form and clears any old `line` selector; a custom profile saves its complete record under `profiles.<stable-id>`.
-- **高级设置 / Advanced settings** holds:
-  - **API 密钥 / API key**: masked by default with a reveal button; leave empty when the server needs no authentication (requests then send no API key).
-  - **上下文窗口 / Context window** and **输出上限 / Output cap**.
-  - **思考预算帽 / Thinking budget cap**: the switch directly below the window caps. It controls only whether the per-tier reasoning budget cap rides the request. ON sends the selected effort name plus its cap; OFF still sends the selected effort name with thinking enabled and bounded only by the output cap, and shows the short one-line note. Its `?` help explains both states.
-  - **思考预算 / Thinking budgets**: inline (no secondary fold) when the budget cap is ON; four numeric caps for low/medium/high/max.
-  - **手动 Effort 映射 / Manual effort mapping**: inline and independent of the cap switch. Its switch label is **Set sent names manually**. When on, each untouched tier shows its own name as grey placeholder (`low`, `medium`, `high`, `max`), and only changed tiers are pre-filled from the model hint. The top-row-is-DSH / lower-row-is-sent-name explanation lives in the `?` help.
-  - **压缩触发点 / Compaction trigger**: independent absolute token trigger. The row shows a compact read-only status like `85% · ~891.3K / 1M`: percent and approximate trigger / context-window size. Sizes below 1M use K; at or above 1M they switch to M. Auto is based on this profile's context window (`W`) and output cap (`O`), not on the output cap alone: `R = max(ceil(15%W), min(16384, ceil(25%W)), O+G)`, `T = W−R`. The 15% is a default breathing reserve borrowed from OpenCode, not a hard requirement; `O+G` already reserves roughly 15% on a 1M window with a 125,829 output cap, so there the two rules nearly coincide. Turning the unlabeled switch on makes the token slider adjustable; the status reflects the slider, the separate right-hand percentage is gone, and **Slider max N tokens** (`W−O−G`) is shown on the right of the same status line only in manual mode (hidden in auto). The `?` help states all of this. Values are `1..W−O−G`; impossible geometry is red and save-blocked, while a working trigger under 50% of the context window shows a yellow non-blocking warning and can still be saved.
-  - **摘要保留图片 / Keep images in summaries**: switch, default ON; turn it off to strip images to placeholders (recommended when vision is offloaded to CPU).
-  - **保留近期思考 / Keep recent reasoning** and **工具结果上限 / Tool result cap**. The first field's `?` explains that only thinking blocks from those recent assistant turns are kept in the summarizer prefill; visible answers and tool calls are unchanged, and `0 = off` strips all thinking.
-- **Action row**: the editor ends with an official Models-style sticky footer inside the grey card: **取消 / Cancel** (outline button) on the left discards the draft and returns to the profile list; **保存 / Save** (primary button) on the right commits the selected profile, returns to the list, and shows a saved notice. The legacy default keeps its original model id; custom profiles route through their generated stable alias. Deleting a custom profile removes only its `profiles.<id>` entry; sessions bound to that alias must choose another model. Legacy per-dialect `lines` blocks are ignored and the legacy `line` selector is cleared on a default save.
+- The opening profile list shows each saved server as a compact card: profile title, **Default** tag on the legacy top-level profile, its base URL (node address), **Edit** (official Models-style compact outlined button), and **Delete** (compact red text button) on custom profiles. The legacy default cannot be deleted; deleting a custom profile asks for confirmation.
+- The dashed **+ Add local profile** entry below the list opens a blank starter draft. **Edit** opens that profile in the shared card editor: a filled `--dsw-alias-bg-module-platform` grey editing surface exactly like the official Models editor, with no top back link.
+- The card's primary fields are **Server base URL** and **Model**. The model id doubles as the profile card and selector name; UI saves clear `displayName`. The legacy default saves the top-level form and clears any old `line` selector; a custom profile saves its complete record under `profiles.<stable-id>`.
+- **Advanced settings** holds:
+  - **API key**: masked by default with a reveal button; leave empty when the server needs no authentication (requests then send no API key).
+  - **Context window** and **Output cap**.
+  - **Thinking budget cap**: the switch directly below the window caps. It controls only whether the per-tier reasoning budget cap rides the request. ON sends the selected effort name plus its cap; OFF still sends the selected effort name with thinking enabled and bounded only by the output cap, and shows the short one-line note. Its `?` help explains both states.
+  - **Thinking budgets**: inline (no secondary fold) when the budget cap is ON; four numeric caps for low/medium/high/max.
+  - **Manual effort mapping**: inline and independent of the cap switch. Its switch label is **Set sent names manually**. When on, each untouched tier shows its own name as grey placeholder (`low`, `medium`, `high`, `max`), and only changed tiers are pre-filled from the model hint. The top-row-is-DSH / lower-row-is-sent-name explanation lives in the `?` help.
+  - **Compaction trigger**: independent absolute token trigger. The row shows a compact read-only status like `85% · ~891.3K / 1M`: percent and approximate trigger / context-window size. Sizes below 1M use K; at or above 1M they switch to M. Auto is based on this profile's context window (`W`) and output cap (`O`), not on the output cap alone: `R = max(ceil(15%W), min(16384, ceil(25%W)), O+G)`, `T = W−R`. The 15% is a default breathing reserve borrowed from OpenCode, not a hard requirement; `O+G` already reserves roughly 15% on a 1M window with a 125,829 output cap, so there the two rules nearly coincide. Turning the unlabeled switch on makes the token slider adjustable; the status reflects the slider, the separate right-hand percentage is gone, and **Slider max N tokens** (`W−O−G`) is shown on the right of the same status line only in manual mode (hidden in auto). The `?` help states all of this. Values are `1..W−O−G`; impossible geometry is red and save-blocked, while a working trigger under 50% of the context window shows a yellow non-blocking warning and can still be saved.
+  - **Keep images in summaries**: switch, default ON; turn it off to strip images to placeholders (recommended when vision is offloaded to CPU).
+  - **Keep recent reasoning** and **Tool result cap**. The first field's `?` explains that only thinking blocks from those recent assistant turns are kept in the summarizer prefill; visible answers and tool calls are unchanged, and `0 = off` strips all thinking.
+- **Action row**: the editor ends with an official Models-style sticky footer inside the grey card: **Cancel** (outline button) on the left discards the draft and returns to the profile list; **Save** (primary button) on the right commits the selected profile, returns to the list, and shows a saved notice. The legacy default keeps its original model id; custom profiles route through their generated stable alias. Deleting a custom profile removes only its `profiles.<id>` entry; sessions bound to that alias must choose another model. Legacy per-dialect `lines` blocks are ignored and the legacy `line` selector is cleared on a default save.
 
 Config-only fields not shown in the tab: `dialect`, `effortField`, `budgetField`, `defaultEffort`, `defaultThinkingBudget`, `displayName`, `includeUsage`, `summarize.capRatio`, and the legacy `line`/`lines` structure. Set these in the profile patch or (where supported) environment variables. Custom profiles live in the `profiles` map (keyed by stable routing id); new tab profiles start with `llamacpp`, top-level `reasoning_effort`, and `reasoning_budget_tokens` routing defaults.
 
@@ -139,7 +139,7 @@ The settings tab is the primary entry; headless profiles and patch/env accept th
 
 #### 1. Server connection
 
-- **Server (`baseURL`)**: the OpenAI-compatible API endpoint, including `/v1`. The four dialect slots form a non-colliding default ladder: llama.cpp 8080, NInfer 8081, TabbyAPI 8082, oMLX 8083. The tab shows a non-blocking inline warning when the URL does not end in `/v1`; a custom path can still be saved and requests use it as entered.
+- **Server (`baseURL`)**: the OpenAI-compatible API endpoint, usually ending in `/v1`. The four dialect slots form a non-colliding default ladder: llama.cpp 8080, NInfer 8081, TabbyAPI 8082, oMLX 8083. The tab shows a non-blocking inline warning when the URL does not end in `/v1`; a custom path can still be saved and requests use it as entered.
 - **Model (`model`)**: the server's model identifier or alias (for example `DeepSeek-V4.1-Flash` or `Qwen3.8-27B-MLX-8bit`). It is also the card and composer selector name.
 - **API key (`apiKey`)**: optional bearer token. UI input masks the stored value; blank uses `DSH_LOCAL_QOL_API_KEY` when set, otherwise no auth header.
 - **Display name (`displayName`)**: config/env only; the tab clears it so the model id is shown.
@@ -230,7 +230,7 @@ DSH Desktop（已在 0.3.0-rc.4 实测）：先启动一次 Desktop 初始化 `$
 
 | DSH 宿主 | 插件版本 | 状态 |
 |---|---|---|
-| 0.3.0-alpha.1 .. 0.3.x（`<0.4.0`；Node `^24.22.3` / `>=26.13.1`） | `#v0.4.4` | 当前线：命名本地 profile 作为 composer 模型别名、官方风格 Local LLM 列表/编辑器、本地默认 preset 状态行、稳定 preset id `qwen38`（卡片名 `Local mode`）、0.3.0 世代标准名册、React 19 客户端运行时、对外只暴露 off/low/medium/high/max + 逐档预算与映射、修正 Qwen4/MiniMax 映射、摘要默认保留图片。接口已在已发布 `dsh-v0.3.0-alpha.1` 与 `rc.1..rc.4` 上核对；运行实测 CLI 宿主 `dsh-v0.3.0-rc.2` 与 DSH Desktop `0.3.0-rc.4` 的 desktop profile |
+| 0.3.0-alpha.1 .. 0.3.x（`<0.4.0`；Node `^24.22.3` / `>=26.13.1`） | `#v0.4.4` | 当前线：命名本地 profile 作为 composer 模型别名、官方风格 本地模型 列表/编辑器、本地默认 preset 状态行、稳定 preset id `qwen38`（卡片名 `Local mode`）、0.3.0 世代标准名册、React 19 客户端运行时、对外只暴露 off/low/medium/high/max + 逐档预算与映射、修正 Qwen4/MiniMax 映射、摘要默认保留图片。接口已在已发布 `dsh-v0.3.0-alpha.1` 与 `rc.1..rc.4` 上核对；运行实测 CLI 宿主 `dsh-v0.3.0-rc.2` 与 DSH Desktop `0.3.0-rc.4` 的 desktop profile |
 | 0.2.2-alpha.2 - 0.2.2-rc.5 | `#v0.3.10` | 0.2.2 的最后一条（React 18 客户端运行时）；v0.3.3 及更老的 preset 在该宿主上挂载失败：上游把 `list_agents` 并入 control 主插件并删除了旧名册引用的 `@deepseek-ai/dsh-tool-subagent-control/list-agents` 导出 |
 | 0.2.1-alpha.1 - 0.2.2-alpha.1（生产曾实跑 0.2.1-rc.2） | `#v0.3.3` | 实测通过（生产，0.2.1-alpha.1 与 0.2.1-rc.2）；更老的插件 tag 在该宿主上每轮必炸（上游移除了内置 `{{cwd}}` 提示词变量） |
 | 0.2.0-rc.2 | `#v0.3.2` 或 `#v0.3.3` | 实测通过（生产）；v0.3.3 在其上只做减法，不要求宿主新功能 |
@@ -279,7 +279,7 @@ v0.4.4 保持稳定的 `qwen38` preset id，只把卡片名改成 `Local mode`�
    ```
 
    可选参数 `[sessionsDir] [backupDir]`。脚本只改 session header 的 `agentPreset` 和 `agent-preset/selected` 事件，把很老的 `qwen38-qol`（或过渡版 v0.4.0 的 `local`）归一成 `qwen38`；provider id、model id 与请求体都不动，已经记 `qwen38` 的 session 字节不变。脚本处理 v3/v4 拼接 Zstandard 日志，保持 DSH 首帧只含 header 行和原始尾换行，逐文件备份、round-trip 校验、幂等，遇到 torn frame 改任何文件前就拒绝。它**不改**你的 profile 配置，第 5 步要单独做。
-7. **启动 `dsh web`**。确认 Agent 预设页显示 `Local mode`（`qwen38`）为默认，设置 → 本地模型 打开配置列表且旧默认卡还在，旧会话能恢复。需要多配置就在列表里 Add/Edit。
+7. **启动 `dsh web`**。确认 Agent 预设页显示 `Local mode`（`qwen38`）为默认，设置 → 本地模型 打开配置列表且旧默认卡还在，旧会话能恢复。需要多配置就在列表里添加、编辑或删除。
 8. **回滚**：停 `dsh web`，恢复备份的 profile 文件与会话备份，重钉旧插件 tag，重启。脚本的会话备份在 `<DSH_HOME>/session-preset-migration-backup/`。
 
 ![bundle patch 声明的 Local mode preset（Agent 预设页）](<docs/preset-cn-v040.png>)
@@ -299,25 +299,25 @@ v0.4.4 保持稳定的 `qwen38` preset id，只把卡片名改成 `Local mode`�
 
 ## 设置 tab
 
-DSH 设置 → **本地模型**（英文 **Local LLM**）：
+DSH 设置 → **本地模型**：
 
 选中配置会在共享控制卡里展开；下图同时打开 **高级设置**、**手动触发点** 和 **手动指定发送名** 以展示控件：
 
 ![展开后的本地模型配置编辑卡，高级设置与两个手动开关已展开](<docs/tab-edit-cn-v040.png>)
 
-- 打开时的配置列表每行是简洁卡片：标题、旧顶层配置的 **默认配置 / Default** 标签、base URL（节点地址）、**编辑 / Edit**（官方 Models 风格的 28px 描边紧凑按钮）；自定义配置还有 **删除 / Delete**（红色紧凑文字按钮）。默认配置不可删除；删除自定义配置先确认。
-- 列表下方虚线 **+ 添加本地配置 / Add local profile** 打开空白起步草稿；**编辑** 用共享控制卡打开选中配置：官方 Models 编辑器同款的 `--dsw-alias-bg-module-platform` 灰色底，顶部不再有返回链接。
-- 控制卡主字段为 **服务器地址 / Server base URL** 与 **模型 / Model**。模型 id 同时用作配置卡片名和选择器名，UI 保存会清空 `displayName`。默认配置保存顶层表单并清空旧 `line` 选择器；自定义配置把完整记录写到 `profiles.<稳定 id>`。
-- **高级设置 / Advanced settings** 包含：
+- 打开时的配置列表每行是简洁卡片：标题、旧顶层配置的 **默认配置** 标签、base URL（节点地址）、**编辑**（官方 Models 风格的 28px 描边紧凑按钮）；自定义配置还有 **删除**（红色紧凑文字按钮）。默认配置不可删除；删除自定义配置先确认。
+- 列表下方虚线 **+ 添加本地配置** 打开空白起步草稿；**编辑** 用共享控制卡打开选中配置：官方 Models 编辑器同款的 `--dsw-alias-bg-module-platform` 灰色底，顶部不再有返回链接。
+- 控制卡主字段为 **服务器地址** 与 **模型**。模型 id 同时用作配置卡片名和选择器名，UI 保存会清空 `displayName`。默认配置保存顶层表单并清空旧 `line` 选择器；自定义配置把完整记录写到 `profiles.<稳定 id>`。
+- **高级设置** 包含：
   - **API 密钥**：默认掩码显示，可点眼睛按钮显示；服务端不需要认证时留空，请求不发送 API 密钥。
   - **上下文窗口** 与 **输出上限**。
   - **思考预算上限**：位于窗口帽正下方的开关，只管逐档 reasoning budget 上限是否随请求发送。开 = 发送所选 effort 名与预算上限；关 = 仍发送所选 effort 名，思考保持开启且只受输出上限约束，并显示一行短提示。开关旁的 `?` 解释两种状态。
   - **思考预算**：上限开关打开时内联显示（无二级折叠），low/medium/high/max 四档数字帽。
-  - **手动 Effort 映射**：内联且不受预算上限开关影响。开关标签是 **手动指定发送名**；打开后先显示说明“上排：DSH 显示的档位。下排输入框：发给模型的发送名；留空沿用档位名”，再出现四档对齐输入。模型提示只预填真正改名的档位（`low→low` 这类同名映射留空）。`?` 提示重复同样语义。
+  - **手动 Effort 映射**：内联且独立于预算上限开关。开关标签是 **手动指定发送名**。打开后未改名的档位用浅灰占位符显示自己的原名（`low`/`medium`/`high`/`max`），只有真正改名的档位才从模型提示预填。`?` 提示解释上排是 DSH 显示的档位、下排是发送名。
   - **压缩触发点**：独立的绝对 token 触发。界面是一行只读状态，例如 `85% · ~891.3K / 1M`（占窗口百分比 · 近似触发 token / 上下文窗口）；不到 1M 用 K，达到或超过 1M 改用 M。开关没有可见文字标签；打开后 token 滑杆可调，状态随滑杆实时更新，滑杆右侧不再另放百分比；此时同一状态行右侧才显示 **滑杆上限 N tokens**（`W−O−G`），auto 时隐藏。auto 按当前配置的上下文窗口和输出上限计算（`R = max(ceil(15%W), min(16384, ceil(25%W)), O+G)`，`T = W−R`）。15% 是从 OpenCode 借来的默认余量，不是硬性数学下限；1M 窗口配 125,829 输出帽时 `O+G` 本身已占约 15%，两条规则几乎重合。`?` 说明里写明这些。范围 `1..W−O−G`；几何无解红字不能保存；能跑但低于 50% 上下文窗口的触发只上黄条、仍能保存。
   - **摘要保留图片**：开关，默认开；关 = 图片换文本占位符（视觉模型卸载到 CPU 时推荐）。
   - **保留近期思考** 与 **工具结果上限**。前者的 `?` 说明：摘要预填充只保留这些最近助手轮的思考内容；可见回答和工具调用不受影响；`0` = 关，全部不保留。
-- **底部操作栏**：灰色编辑卡内底部是官方 Models 风格 sticky footer：左边 **取消 / Cancel**（描边按钮）丢弃草稿回列表；右边 **保存 / Save**（主按钮）提交选中配置并回列表显示已保存提示。默认配置保留原模型 id；自定义配置走生成的稳定别名。删除自定义配置只移除它的 `profiles.<id>` 条目；绑定该别名的会话需要另选模型。旧分线 `lines` 块被忽略，默认配置保存还会清空遗留 `line` 选择器。
+- **底部操作栏**：灰色编辑卡内底部是官方 Models 风格 sticky footer：左边 **取消**（描边按钮）丢弃草稿回列表；右边 **保存**（主按钮）提交选中配置并回列表显示已保存提示。默认配置保留原模型 id；自定义配置走生成的稳定别名。删除自定义配置只移除它的 `profiles.<id>` 条目；绑定该别名的会话需要另选模型。旧分线 `lines` 块被忽略，默认配置保存还会清空遗留 `line` 选择器。
 
 设置页未展示的 config-only 项：`dialect`、`effortField`、`budgetField`、`defaultEffort`、`defaultThinkingBudget`、`displayName`、`includeUsage`、`summarize.capRatio`，以及遗留 `line`/`lines` 结构。用 profile patch 或（支持的那些）环境变量设置。自定义配置存在 `profiles` map（键是稳定路由 id）；从设置页新建的配置以 `llamacpp`、顶层 `reasoning_effort` 和 `reasoning_budget_tokens` 起步。
 
@@ -328,7 +328,7 @@ DSH 设置 → **本地模型**（英文 **Local LLM**）：
 | 区域 | 字段（有环境变量支持的列出） | 默认 |
 |---|---|---|
 | 服务器 | `baseURL`、`model`、`displayName`、`apiKey`（`_BASE_URL` / `_MODEL` / `_DISPLAY_NAME` / `_API_KEY`） | 方言端口阶梯：`http://localhost:8080/v1`（llamacpp）、`8081`（ninfer）、`8082`（tabbyapi）、`8083`（omlx）；模型 `local-model`；显示名未设；无 API 密钥 |
-| 命名配置 | `profiles.<id>`（dict，键是稳定路由别名；设置页 Add/Edit/Delete 管理） | `{}`；旧版默认仍是上面的顶层字段 |
+| 命名配置 | `profiles.<id>`（dict，键是稳定路由别名；设置页的添加/编辑/删除管理） | `{}`；旧版默认仍是上面的顶层字段 |
 | 方言与路由 | `dialect`（`_DIALECT`）、`effortField`（`_EFFORT_FIELD`）、`budgetField`（`_BUDGET_FIELD`） | `llamacpp`；effort 字段未指定时 llamacpp 回退 `kwargs`、其余 `top`（随包 patch 设 `top`）；预算字段 `reasoning_budget_tokens`，omlx 为 `thinking_budget` |
 | 窗口 | `contextWindow`（`_CONTEXT_WINDOW`）、`maxTokens`（`_MAX_TOKENS`） | `131072`、`32768`（所有方言） |
 | Thinking 预算 | `thinkingBudgets`（仅配置） | `{ low: 2048, medium: 4096, high: 8192, xhigh: 16384, max: 16384 }`；旧的 low/medium/xhigh 三档配置把旧顶档 xhigh 展开到 high/max |
@@ -340,7 +340,7 @@ DSH 设置 → **本地模型**（英文 **Local LLM**）：
 
 #### 1. 服务器连接
 
-- **服务器地址（`baseURL`）**：OpenAI 兼容 API 地址，需含 `/v1`。四个方言槽位的默认端口互不撞车：llama.cpp 8080、NInfer 8081、TabbyAPI 8082、oMLX 8083。地址不以 `/v1` 结尾时，设置页显示不阻断保存的行内提醒；仍可保存自定义路径，请求按所填地址原样发送。
+- **服务器地址（`baseURL`）**：OpenAI 兼容 API 地址，通常以 `/v1` 结尾。四个方言槽位的默认端口互不撞车：llama.cpp 8080、NInfer 8081、TabbyAPI 8082、oMLX 8083。地址不以 `/v1` 结尾时，设置页显示不阻断保存的行内提醒；仍可保存自定义路径，请求按所填地址原样发送。
 - **模型（`model`）**：服务端的模型标识或别名（如 `DeepSeek-V4.1-Flash` 或 `Qwen3.8-27B-MLX-8bit`），同时用作配置卡片与选择器名。
 - **API 密钥（`apiKey`）**：可选 bearer token。UI 输入默认掩码；留空时若设了 `DSH_LOCAL_QOL_API_KEY` 就用它，否则不发认证头。
 - **显示名称（`displayName`）**：仅 config/env；设置页保存清空，界面直接用模型 id。
