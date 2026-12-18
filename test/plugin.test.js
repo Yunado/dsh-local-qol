@@ -318,7 +318,7 @@ test('package metadata: the bundle ships the generalized local preset path with 
 
 test('package metadata: DSH compatibility covers the published 0.3.0 prerelease interval', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-  assert.equal(pkg.version, '0.4.3')
+  assert.equal(pkg.version, '0.4.4')
   assert.equal(pkg.engines.dsh, '>=0.3.0-alpha.1 <0.4.0-0')
   // Hosts at 0.3.0-alpha.1 ship alpha.4 vendor packages and alpha.1 dsh packages;
   // these lower bounds keep peer ranges aligned with that first 0.3.0 tag.
