@@ -124,7 +124,7 @@ DSH 0.3.0 时代的本地 OpenAI 兼容 LLM 适配插件。零核心补丁、零
   - API 密钥（密码输入 + 眼睛按钮；留空回退 env）。
   - 上下文窗口 + 输出上限 two-col。
   - `思考预算上限`（config key `effortControl`）开关，label/help 解释只控制 budget 帽；ON 时显示思考预算内联区（4 列 Field：low/medium/high/max），OFF 时隐藏预算并显示一句 output-cap 提示，手动映射仍保留。
-  - `实验性评审器设置`：Advanced 内的嵌套 `<details>`，初始折叠，标题旁有 `关闭`/`已启用` 状态；展开后才显示 `评审器输出上限`（可空数字输入，无 placeholder，空/0 = 关；正整数只帽 auto-review）与 `评审器推理档位`（自定义 chevron 的主题样式 select，默认 `inherit`，可选 `off` 关 reviewer thinking 或 `low/medium/high/max`）。展开后等待两帧布局，再把折叠项 `scrollIntoView({block:'nearest'})`，CSS `scroll-margin-bottom:72px` 留出 sticky footer 的高度。默认设置不改 v0.4.5 的 wire body。
+  - `实验性评审器设置`：Advanced 内与其他布尔项同样的右侧 `Switch`（`qol-reviewField`），默认关；关时两个字段完全不渲染（`reviewEnabled:false`），保存强制写 `reviewMaxTokens:0`、`reviewEffort:'inherit'`。打开时 `reviewTogglePatch` 在无正数帽时填 `4096`，保留已有 effort 或正数帽，等待两帧布局后 `scrollIntoView({block:'nearest'})`，CSS `scroll-margin-bottom:72px` 留出 sticky footer。字段区 `qol-reviewBody`：`评审器输出上限` 无 placeholder 的可空数字输入；`评审器推理档位` 为短标签 `沿用/关闭/Low/Medium/High/Max` 的自定义 chevron 主题 select。开且帽为 0/空且档位为沿用会被保存门 `invalidReviewSetup` 拒绝，避免空转的 On 状态。默认设置不改 v0.4.5 的 wire body。
   - 手动 Effort 映射内联区：开关标签 `手动指定发送名 / Set sent names manually`；无可见 legend，上排/下排解释只在 `?` tooltip；四档对齐输入中未改名的档位用 grey placeholder 显示自己的原名 `low / medium / high / max`，模型提示只预填真正改名的档位（同名映射留空）；预算仍取所选档位。
   - 压缩触发点：一行只读状态 `85% · ~891.3K / 1M`（`.qol-triggerStatusText`）；标题右侧裸开关，无可见“手动”标签；auto 时仅此状态，不显示上限；打开后仅 `.qol-slider` token 滑杆，状态随拇指实时更新，并在同一行右侧显示 `滑杆上限 N tokens`（`.qol-triggerMaxNote`）；无数字输入框、无滑杆右侧百分比。早压缩黄条在下方。
   - 摘要保留图片 switch（默认 ON；关 = 摘要预填充图片换文本占位符）；保留近期思考（`?` 说明只裁摘要 prefill 的 thinking，回答/工具调用不动，0 全剥）/ 工具结果字数帽 two-col。错误留在灰卡内 footer 上方。
@@ -136,5 +136,5 @@ DSH 0.3.0 时代的本地 OpenAI 兼容 LLM 适配插件。零核心补丁、零
 - preset id 迁移脚本处理 v3/v4 concatenated zstd frames，先结构预检 torn frame，再逐文件备份并只改 session header 的 `agentPreset` 和 `agent-preset/selected` 事件里的遗留 `qwen38-qol`/`local` 为 `qwen38`；保持首帧只含 header 行、原始尾换行，round-trip 校验，幂等。
 - 兼容：DSH 0.3.0-alpha.1..0.3.x（<0.4.0）用 v0.4.5（接口在已发布 alpha.1 与 rc.1..rc.4 上核对；运行实测 CLI 0.3.0-rc.2 与 DSH Desktop 0.3.0-rc.4 的 desktop profile）；0.2.2-alpha.2..rc.5 用 v0.3.10；更老宿主用 v0.3.3/v0.2.0。旧 profile 配置（顶层 + lines）解析兼容，普通 v0.3.x 会话保持 `qwen38` 不用迁移，仅很老的 `qwen38-qol` 会话需要归一。
 - 测试：`node --test "test/**/*.test.js"` 覆盖 config/env/legacy、wire 各 dialect/effort/budget、adapter 路由/探测/重试/流协议、backend policies/trim/cap、client 校验/映射/profile API/配置落盘、built bundle smoke、preset 名册与迁移脚本。
-- 测试（2026-12-19）：`node --test "test/**/*.test.js"` 232/232 通过（含可选 session affinity hint 与实验性 reviewer 覆盖）。
+- 测试（2026-12-19）：`node --test "test/**/*.test.js"` 233/233 通过（含可选 session affinity hint 与实验性 reviewer 覆盖）。
 - 既有 v0.4 实测（2026-12-17）：`build-client` smoke 通过；真实 HTTP mock server 验证 custom profile 的 wire URL/model/effort/budget；真实 3090 UI 验证 Add/Edit/Delete、卡片/选择器显示与 composer 切换、auto/manual token 触发与状态行（~K/百分比）、早压缩黄条与越界拒绝保存。

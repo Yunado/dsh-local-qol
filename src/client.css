@@ -340,25 +340,18 @@
   transform: rotate(90deg);
 }
 
-.qol-reviewFold > .qol-foldHead .qol-foldTitle {
-  color: var(--dsw-alias-label-secondary);
-}
-
-.qol-reviewFold {
+.qol-reviewField {
+  padding-top: 10px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
   /* scrollIntoView(nearest) leaves room above the sticky Save/Cancel footer. */
   scroll-margin-bottom: 72px;
 }
 
-.qol-reviewState {
-  margin-left: 6px;
-  font-size: 11px;
-  line-height: 16px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-tertiary);
-}
-
-.qol-reviewStateOn {
-  color: var(--dsw-alias-state-warn-primary);
+.qol-reviewBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
 }
 
 .qol-subsection {

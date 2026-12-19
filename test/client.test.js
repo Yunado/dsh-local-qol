@@ -635,6 +635,10 @@ test('draftNumberError: reviewer output cap is optional, accepts 0 as off, and r
   assert.equal(client.draftNumberError({ ...draft, reviewMaxTokens: '' }), null)
   assert.equal(client.draftNumberError({ ...draft, reviewMaxTokens: '0' }), null)
   assert.equal(client.draftNumberError({ ...draft, reviewMaxTokens: '4096' }), null)
+  assert.equal(client.draftNumberError({ ...draft, reviewEnabled: true, reviewMaxTokens: '4096' }), null)
+  assert.equal(client.draftNumberError({ ...draft, reviewEnabled: true, reviewMaxTokens: '0', reviewEffort: 'off' }), null)
+  assert.equal(client.draftNumberError({ ...draft, reviewEnabled: true, reviewMaxTokens: '', reviewEffort: 'inherit' }), 'invalidReviewSetup')
+  assert.equal(client.draftNumberError({ ...draft, reviewEnabled: true, reviewMaxTokens: '0', reviewEffort: 'inherit' }), 'invalidReviewSetup')
   for (const bad of ['-1', '4.5', 'abc', '4e3', '9007199254740992']) {
     assert.equal(client.draftNumberError({ ...draft, reviewMaxTokens: bad }), 'invalidReviewMax', bad)
   }
@@ -643,6 +647,7 @@ test('draftNumberError: reviewer output cap is optional, accepts 0 as off, and r
 test('toDraft/toSavePatch: reviewer settings default off/inherit and round-trip explicit opt-in values', () => {
   assert.deepEqual([...client.REVIEW_EFFORTS], ['inherit', 'off', 'low', 'medium', 'high', 'max'])
   const defaults = client.toDraft({ dialect: 'llamacpp' })
+  assert.equal(defaults.reviewEnabled, false)
   assert.equal(defaults.reviewMaxTokens, '')
   assert.equal(defaults.reviewEffort, 'inherit')
   const defaultPatch = client.toSavePatch(defaults)
@@ -652,9 +657,11 @@ test('toDraft/toSavePatch: reviewer settings default off/inherit and round-trip 
   assert.equal(client.toProfileRecord(defaults).reviewEffort, 'inherit')
   assert.equal(client.newProfileDraft().reviewMaxTokens, '')
   assert.equal(client.newProfileDraft().reviewEffort, 'inherit')
+  assert.equal(client.newProfileDraft().reviewEnabled, false)
 
   for (const effort of ['inherit', 'off', 'low', 'medium', 'high', 'max']) {
     const draft = client.toDraft({ dialect: 'llamacpp', reviewMaxTokens: 4096, reviewEffort: effort })
+    assert.equal(draft.reviewEnabled, true)
     assert.equal(draft.reviewMaxTokens, '4096')
     assert.equal(draft.reviewEffort, effort)
     const patch = client.toSavePatch(draft)
@@ -665,10 +672,14 @@ test('toDraft/toSavePatch: reviewer settings default off/inherit and round-trip 
   assert.equal(zero.reviewMaxTokens, 0)
   assert.equal(zero.reviewEffort, 'inherit')
   assert.equal(client.toSavePatch({ ...defaults, reviewMaxTokens: '0' }).reviewMaxTokens, 0)
-  assert.equal(client.toSavePatch({ ...defaults, reviewMaxTokens: '04096' }).reviewMaxTokens, 4096)
+  assert.equal(client.toSavePatch({ ...defaults, reviewEnabled: true, reviewMaxTokens: '04096' }).reviewMaxTokens, 4096)
+  // With the switch off, stale values in the hidden controls can never reach the wire on save.
+  const offPatch = client.toSavePatch({ ...defaults, reviewEnabled: false, reviewMaxTokens: '4096', reviewEffort: 'off' })
+  assert.equal(offPatch.reviewMaxTokens, 0)
+  assert.equal(offPatch.reviewEffort, 'inherit')
 })
 
-test('reviewControlsActive: experimental reviewer disclosure reports Off until a cap or effort override is set', () => {
+test('reviewControlsActive: detects actual reviewer override values independently of the switch draft flag', () => {
   assert.equal(client.reviewControlsActive({ reviewMaxTokens: '', reviewEffort: 'inherit' }), false)
   assert.equal(client.reviewControlsActive({ reviewMaxTokens: '0', reviewEffort: 'inherit' }), false)
   assert.equal(client.reviewControlsActive({ reviewMaxTokens: '000', reviewEffort: 'inherit' }), false)
@@ -676,4 +687,15 @@ test('reviewControlsActive: experimental reviewer disclosure reports Off until a
   assert.equal(client.reviewControlsActive({ reviewMaxTokens: '', reviewEffort: 'off' }), true)
   assert.equal(client.reviewControlsActive({ reviewMaxTokens: '0', reviewEffort: 'low' }), true)
   assert.equal(client.reviewControlsActive({}), false)
+})
+
+test('reviewTogglePatch: switch starts at 4096, preserves existing choices, and clears overrides when turned off', () => {
+  const defaults = client.toDraft({ dialect: 'llamacpp' })
+  assert.deepEqual(client.reviewTogglePatch(defaults, true), { reviewEnabled: true, reviewMaxTokens: '4096' })
+  assert.equal(defaults.reviewMaxTokens, '')
+  assert.deepEqual(client.reviewTogglePatch({ ...defaults, reviewMaxTokens: '0', reviewEffort: 'off' }, true), { reviewEnabled: true, reviewMaxTokens: '4096' })
+  assert.deepEqual(client.reviewTogglePatch({ ...defaults, reviewMaxTokens: '2048', reviewEffort: 'low' }, true), { reviewEnabled: true })
+  assert.deepEqual(client.reviewTogglePatch({ ...defaults, reviewMaxTokens: '4096', reviewEffort: 'off' }, false), {
+    reviewEnabled: false, reviewMaxTokens: '', reviewEffort: 'inherit',
+  })
 })

@@ -102,13 +102,12 @@ const COPY = {
     keepTurnsHint: 'Only thinking from the most recent assistant turns is kept in the summarizer prefill. Visible answers and tool calls are unchanged; 0 = off (all thinking stripped).',
     toolChars: 'Tool result cap (0 = off)',
     experimentalReview: 'Experimental reviewer controls',
+    reviewEnableHint: 'Off by default. Turn on to reveal reviewer-only controls and initialize the output cap at 4096; defaults stay unchanged until then. Applies only to auto-review requests through this profile; ordinary chat is unaffected.',
     reviewMaxTokens: 'Reviewer output cap',
-    reviewMaxTokensHint: 'Experimental, default off. Optional maximum output tokens for auto-review calls through this profile, including hidden thinking and final JSON. Leave blank or 0 to keep existing behavior. Try 4096 to bound runaway output; if the cap is reached, review fails closed and the tool does not execute. Ordinary chat is unchanged.',
+    reviewMaxTokensHint: 'Experimental output cap for auto-review requests through this profile, including hidden thinking and final JSON. Turning experimental reviewer controls on initializes this field to 4096; edit it to tune or clear to 0 to lift the cap. Reaching the cap makes review fail closed and the tool does not execute.',
     reviewEffort: 'Reviewer reasoning effort',
-    reviewEffortHint: 'Experimental, default inherit. Overrides reasoning effort for auto-review calls through this profile only. Inherit keeps the profile default; Off disables reviewer thinking; other tiers use this profile\'s mapping and budgets. Lower effort may reduce review accuracy.',
-    reviewEffortOptions: ['Inherit profile default', 'Off (no thinking)', 'Low', 'Medium', 'High', 'Max'],
-    reviewStatusOff: 'Off',
-    reviewStatusOn: 'On',
+    reviewEffortHint: 'Experimental reviewer reasoning effort for auto-review requests through this profile only. Inherit keeps the profile default; Off disables reviewer thinking; other tiers use this profile\'s mapping and budgets. Lower effort may reduce review accuracy.',
+    reviewEffortOptions: ['Inherit', 'Off', 'Low', 'Medium', 'High', 'Max'],
     save: 'Save',
     saving: 'Saving…',
     saved: 'Saved',
@@ -117,6 +116,7 @@ const COPY = {
     conflict: 'Someone else changed these settings while you were editing. Your edits were discarded; the latest values are shown.',
     invalidNumber: 'Every number field must be a positive whole number.',
     invalidReviewMax: 'Reviewer output cap must be blank or a positive whole number (0 = off).',
+    invalidReviewSetup: 'With experimental reviewer controls on, set a positive output cap or choose a reviewer effort other than Inherit, or switch the controls off.',
     invalidTrim: 'Keep-turns and tool-result cap must be non-negative whole numbers (0 = off).',
     compactTrigger: 'Compaction trigger',
     compactTriggerManual: 'Manual trigger',
@@ -176,13 +176,12 @@ const COPY = {
     keepTurnsHint: '摘要预填充只保留最近这些助手轮的思考内容；可见回答和工具调用不受影响；0 = 关，全部不保留。',
     toolChars: '工具结果上限（0 = 关）',
     experimentalReview: '实验性评审器设置',
+    reviewEnableHint: '默认关闭。打开后显示 reviewer 专用设置，并把评审器输出上限初始为 4096；打开前保持原有行为。只作用于本配置的 auto-review 请求，普通聊天不受影响。',
     reviewMaxTokens: '评审器输出上限',
-    reviewMaxTokensHint: '实验功能，默认关闭。可选的 auto-review 请求最大输出 token 数，包含隐藏思考和最终 JSON。留空或 0 = 保持原行为。可从 4096 试起以限制失控输出；触到上限时评审 fail closed，工具不执行。普通聊天不受影响。',
+    reviewMaxTokensHint: '实验性的 auto-review 输出上限，含隐藏思考与最终 JSON。打开实验性评审器设置时此字段初始为 4096，可修改；清空或填 0 解除输出帽。触到上限时评审 fail closed，工具不执行。',
     reviewEffort: '评审器推理档位',
-    reviewEffortHint: '实验功能，默认沿用。只覆盖本配置的 auto-review 请求 reasoning effort。沿用 = 保持配置默认；关闭 = reviewer 不思考；其他档位沿用本配置的映射与预算。较低档位可能降低评审准确性。',
-    reviewEffortOptions: ['沿用配置默认', '关闭（不思考）', 'Low', 'Medium', 'High', 'Max'],
-    reviewStatusOff: '关闭',
-    reviewStatusOn: '已启用',
+    reviewEffortHint: '实验性的 reviewer reasoning effort，只覆盖本配置的 auto-review 请求。沿用 = 保持配置默认；关闭 = reviewer 不思考；其他档位沿用本配置的映射与预算。较低档位可能降低评审准确性。',
+    reviewEffortOptions: ['沿用', '关闭', 'Low', 'Medium', 'High', 'Max'],
     save: '保存',
     saving: '保存中…',
     saved: '已保存',
@@ -191,6 +190,7 @@ const COPY = {
     conflict: '有人在你编辑时修改了这些设置。你的改动已丢弃，当前显示的是最新值。',
     invalidNumber: '所有数字字段必须是正整数。',
     invalidReviewMax: '评审输出上限必须留空，或填正整数（0 = 关闭）。',
+    invalidReviewSetup: '已打开实验性评审器设置时，必须设置正的评审器输出上限，或选择“沿用”以外的评审器推理档位；否则把开关关闭。',
     invalidTrim: '保留轮数与工具结果上限必须是非负整数（0 = 关）。',
     compactTrigger: '压缩触发点',
     compactTriggerManual: '手动触发点',
@@ -416,6 +416,10 @@ export function toDraft(value) {
       triggerTokens = Number.isInteger(legacy) && legacy > 0 ? String(legacy) : ''
     }
   }
+  const reviewCap = Number.isInteger(src.reviewMaxTokens) && src.reviewMaxTokens > 0
+    ? String(src.reviewMaxTokens)
+    : ''
+  const reviewEffort = REVIEW_EFFORTS.includes(src.reviewEffort) ? src.reviewEffort : 'inherit'
   return {
     dialect,
     effortField,
@@ -436,10 +440,9 @@ export function toDraft(value) {
       ? (src.defaultEffort === 'xhigh' ? 'max' : src.defaultEffort)
       : 'medium',
     effortControl: src.effortControl !== false,
-    reviewMaxTokens: Number.isInteger(src.reviewMaxTokens) && src.reviewMaxTokens > 0
-      ? String(src.reviewMaxTokens)
-      : '',
-    reviewEffort: REVIEW_EFFORTS.includes(src.reviewEffort) ? src.reviewEffort : 'inherit',
+    reviewEnabled: reviewCap !== '' || reviewEffort !== 'inherit',
+    reviewMaxTokens: reviewCap,
+    reviewEffort,
     images: summarize.images ?? 'keep',
     keepTurns: String(summarize.keepTurns ?? 5),
     toolChars: String(summarize.toolChars ?? 2000),
@@ -458,6 +461,13 @@ export function toDraft(value) {
  */
 export function toSavePatch(draft) {
   const map = effortMapObject(draft.effortMap)
+  const reviewEnabled = draft.reviewEnabled === undefined
+    ? reviewControlsActive(draft)
+    : draft.reviewEnabled === true
+  const reviewCap = reviewEnabled ? String(draft.reviewMaxTokens ?? '').trim() : ''
+  const reviewEffort = reviewEnabled && REVIEW_EFFORTS.includes(draft.reviewEffort)
+    ? draft.reviewEffort
+    : 'inherit'
   return {
     // Empty the legacy line selector: the backend reads `lines[line]` over
     // the top level while it is set, which would hide UI saves. The block
@@ -486,10 +496,10 @@ export function toSavePatch(draft) {
     defaultThinkingBudget: Number.parseInt(draft.defaultBudget, 10),
     defaultEffort: draft.defaultEffort,
     effortControl: draft.effortControl,
-    reviewMaxTokens: String(draft.reviewMaxTokens ?? '').trim() === ''
+    reviewMaxTokens: reviewCap === ''
       ? 0
-      : Number.parseInt(draft.reviewMaxTokens, 10),
-    reviewEffort: REVIEW_EFFORTS.includes(draft.reviewEffort) ? draft.reviewEffort : 'inherit',
+      : Number.parseInt(reviewCap, 10),
+    reviewEffort,
     // Sparse update writes every exposed key explicitly (empty = no manual
     // override) so deep-merge cannot leave stale entries behind; the hidden
     // legacy xhigh slot is always cleared.
@@ -569,7 +579,7 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
   // Password-style display for the API key: masked by default, the eye button
   // toggles between revealing and concealing the stored value.
   const [revealedKey, setRevealedKey] = React.useState(false)
-  const reviewFoldRef = React.useRef(null)
+  const reviewControlsRef = React.useRef(null)
 
   const setDraft = (patch) => setState((s) => ({ ...s, draft: s.draft === null ? null : { ...s.draft, ...patch }, guardError: null, notice: null }))
 
@@ -821,14 +831,15 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
   // off writes blanks so the adapter falls back to automatic discovery.
   const customMappingOn = ['low', 'medium', 'high', 'max']
     .some((tier) => String(draft.effortMap?.[tier] ?? '').trim() !== '')
-  const reviewActive = reviewControlsActive(draft)
-  const keepReviewInView = () => {
+  const toggleReviewControls = (next) => {
+    setDraft(reviewTogglePatch(draft, next))
+    if (!next) return
     const scroll = () => {
-      const fold = reviewFoldRef.current
-      if (fold?.open === true) fold.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+      const block = reviewControlsRef.current
+      if (block !== null) block.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
     }
-    // Wait two frames so the native details expansion has laid out its fields
-    // before asking the nearest scroll container to reveal them.
+    // Wait two frames for the newly revealed fields to lay out, then keep the
+    // whole switch + fields visible above the sticky Save/Cancel footer.
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(scroll))
     else setTimeout(scroll, 0)
   }
@@ -1050,19 +1061,25 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
             React.createElement(Field, { label: t.toolChars },
               React.createElement(Input, { className: 'qol-input', inputMode: 'numeric', value: draft.toolChars, onChange: digitsOnly((v) => { setDraft({ toolChars: v }) }) })),
           ),
-          React.createElement('details', {
-            ref: reviewFoldRef,
-            className: 'qol-fold qol-reviewFold',
+          React.createElement('div', {
+            ref: reviewControlsRef,
+            className: 'qol-field qol-reviewField',
             'data-qol-review': true,
-            'data-qol-review-active': reviewActive,
+            'data-qol-review-active': draft.reviewEnabled === true,
           },
-            React.createElement('summary', { className: 'qol-foldHead', onClick: keepReviewInView },
-              React.createElement('span', { className: 'qol-foldTitle' }, t.experimentalReview),
-              React.createElement('span', { className: reviewActive ? 'qol-reviewState qol-reviewStateOn' : 'qol-reviewState' },
-                reviewActive ? t.reviewStatusOn : t.reviewStatusOff),
-              React.createElement('span', { className: 'qol-chevron', 'aria-hidden': true }, '\u25B8'),
+            React.createElement('div', { className: 'qol-switchHead' },
+              React.createElement('span', { className: 'qol-switchHeadLeft' },
+                React.createElement('span', { className: 'qol-switchLabel' }, t.experimentalReview),
+                React.createElement(Help, { text: t.reviewEnableHint }),
+              ),
+              React.createElement(Switch, {
+                checked: draft.reviewEnabled === true,
+                onChange: (next) => { toggleReviewControls(next) },
+                label: t.experimentalReview,
+              }),
             ),
-            React.createElement('div', { className: 'qol-foldBody' },
+            draft.reviewEnabled === true
+              ? React.createElement('div', { className: 'qol-reviewBody', 'data-qol-review-controls': true },
               React.createElement('div', { className: 'qol-row2' },
                 React.createElement(Field, { label: t.reviewMaxTokens, help: t.reviewMaxTokensHint },
                   React.createElement(Input, {
@@ -1085,7 +1102,8 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
                   ),
                 ),
               ),
-            ),
+            )
+              : null,
           ),
         ),
       ),
@@ -1192,14 +1210,34 @@ export function reviewControlsActive(draft) {
 }
 
 /**
+ * Build the Switch transition for experimental reviewer controls. Turning the
+ * switch off clears both overrides so the saved config returns to v0.4.5's
+ * defaults. Turning it on preserves an existing positive cap and otherwise
+ * seeds the 4096 starting cap; the effort choice stays unchanged.
+ * @param draft - current reviewer draft fields.
+ * @param enabled - desired switch state.
+ * @returns the reviewer draft patch to apply.
+ */
+export function reviewTogglePatch(draft, enabled) {
+  if (!enabled) {
+    return { reviewEnabled: false, reviewMaxTokens: '', reviewEffort: 'inherit' }
+  }
+  const cap = String(draft?.reviewMaxTokens ?? '').trim()
+  const hasCap = /^\d+$/.test(cap) && Number.parseInt(cap, 10) > 0
+  return hasCap
+    ? { reviewEnabled: true }
+    : { reviewEnabled: true, reviewMaxTokens: '4096' }
+}
+
+/**
  * The save gate's number validation (exported for tests): the geometry and
  * thinking-budget fields must be strictly positive, while the two trim knobs
  * accept zero as their documented off mode (keepTurns 0 strips all reasoning,
  * toolChars 0 lifts the tool-result cap; the backend implements both, so the
  * tab must not outvote them - issue #4).
  * @param draft - the tab draft.
- * @returns the error dictionary key ("invalidNumber" or "invalidTrim"), or
- * null when every number passes.
+ * @returns the error dictionary key ("invalidNumber", "invalidTrim",
+ * "invalidReviewMax" or "invalidReviewSetup"), or null when the draft passes.
  */
 export function draftNumberError(draft) {
   const positive = [
@@ -1213,6 +1251,7 @@ export function draftNumberError(draft) {
     const parsed = /^\d+$/.test(reviewCap) ? Number.parseInt(reviewCap, 10) : NaN
     if (!Number.isSafeInteger(parsed) || parsed < 0) return 'invalidReviewMax'
   }
+  if (draft.reviewEnabled === true && !reviewControlsActive(draft)) return 'invalidReviewSetup'
   return null
 }
 
