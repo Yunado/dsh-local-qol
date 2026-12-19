@@ -14,42 +14,42 @@ A quality-of-life plugin for [DeepSeek Harness](https://github.com/deepseek-ai/d
 ## Install
 
 ```sh
-dsh plugin --profile web add github:Yunado/dsh-local-qol#v0.4.5
+dsh plugin --profile web add github:Yunado/dsh-local-qol#v0.4.6
 ```
 
 Recommended: pin a release tag (newest tag listed on [Releases](https://github.com/Yunado/dsh-local-qol/releases)); drop the `#tag` fragment to track `main`, the bleeding edge.
 
-DSH Desktop (runtime-tested on 0.3.0-rc.4): launch Desktop once so it initializes `$DSH_HOME/profiles/desktop`, fully quit it, install into that profile with the `dsh` command managed by Desktop itself (`dsh plugin --profile desktop add github:Yunado/dsh-local-qol#v0.4.5`), then reopen Desktop.
+DSH Desktop (runtime-tested on 0.3.0-rc.4): launch Desktop once so it initializes `$DSH_HOME/profiles/desktop`, fully quit it, install into that profile with the `dsh` command managed by Desktop itself (`dsh plugin --profile desktop add github:Yunado/dsh-local-qol#v0.4.6`), then reopen Desktop.
 
 Fresh install: start `dsh web` after this; the plugin's bundle patch **declares** the **`qwen38`** agent preset (card name `Local mode`; full roster with the qol compaction backend) and points the profile default at it when no default is configured. Nothing is generated on disk at boot. New sessions use it automatically.
 
-Upgrading an existing v0.3.x profile: **do not restart yet**. Stop `dsh web` first and follow [Upgrade from v0.3.x to v0.4.x](#upgrade-from-v03x-to-v04x) below. That installs the package and keeps the stable `qwen38` preset id, so ordinary v0.3.x sessions need no rewrite; the migration script only normalizes legacy `qwen38-qol` (and interim v0.4.0 `local`) ids to `qwen38` before v0.4.5 loads.
+Upgrading an existing v0.3.x profile: **do not restart yet**. Stop `dsh web` first and follow [Upgrade from v0.3.x to v0.4.x](#upgrade-from-v03x-to-v04x) below. That installs the package and keeps the stable `qwen38` preset id, so ordinary v0.3.x sessions need no rewrite; the migration script only normalizes legacy `qwen38-qol` (and interim v0.4.0 `local`) ids to `qwen38` before v0.4.6 loads.
 
 ## DSH compatibility
 
 | DSH host | Plugin | Status |
 |---|---|---|
-| 0.3.0-alpha.1 .. 0.3.x (<0.4.0; Node `^24.22.3` / `>=26.13.1`) | `#v0.4.5` | current line: named local profiles as composer model aliases, official-style Local LLM list/editor, local default-preset status line, stable preset id `qwen38` (card `Local mode`), 0.3.0-era standard roster, React 19 client runtime, exposed effort ladder off/low/medium/high/max with per-tier budgets and mapping, corrected Qwen4/MiniMax mapping, and summary images kept by default. Interface-checked on released `dsh-v0.3.0-alpha.1` and `rc.1..rc.4`; runtime-tested on CLI host `dsh-v0.3.0-rc.2` and DSH Desktop `0.3.0-rc.4` with the desktop profile |
+| 0.3.0-alpha.1 .. 0.3.x (<0.4.0; Node `^24.22.3` / `>=26.13.1`) | `#v0.4.6` | current line: named local profiles as composer model aliases, official-style Local LLM list/editor, local default-preset status line, stable preset id `qwen38` (card `Local mode`), 0.3.0-era standard roster, React 19 client runtime, exposed effort ladder off/low/medium/high/max with per-tier budgets and mapping, corrected Qwen4/MiniMax mapping, and summary images kept by default. Interface-checked on released `dsh-v0.3.0-alpha.1` and `rc.1..rc.4`; runtime-tested on CLI host `dsh-v0.3.0-rc.2` and DSH Desktop `0.3.0-rc.4` with the desktop profile |
 | 0.2.2-alpha.2 - 0.2.2-rc.5 | `#v0.3.10` | last 0.2.2 line (React 18 client runtime); v0.3.3 and older presets fail to mount there: upstream merged `list_agents` into the control plugin and dropped the `@deepseek-ai/dsh-tool-subagent-control/list-agents` export the old roster row referenced |
 | 0.2.1-alpha.1 - 0.2.2-alpha.1 (production ran 0.2.1-rc.2) | `#v0.3.3` | tested (production, 0.2.1-alpha.1 and 0.2.1-rc.2); older plugin tags fail every turn there, the host removed the built-in `{{cwd}}` prompt variable |
 | 0.2.0-rc.2 | `#v0.3.2` or `#v0.3.3` | tested (production); v0.3.3 only removes content on top, no new host requirements |
 | 0.1.7-alpha.1 - 0.2.0-rc.1 | `#v0.3.3` | should work, same seam batch, not exercised |
 | 0.1.6-alpha.2 and older | `#v0.2.0` | supported line |
 
-`main` targets the 0.3.0-era preset roster (`#v0.4.5`); 0.2.2-host users stay on `#v0.3.10`, older hosts on `#v0.2.0`.
+`main` targets the 0.3.0-era preset roster (`#v0.4.6`); 0.2.2-host users stay on `#v0.3.10`, older hosts on `#v0.2.0`.
 
 ## Upgrade from v0.3.x to v0.4.x
 
-v0.4.5 keeps the stable `qwen38` preset id and only renames its card to `Local mode`, so existing v0.3.x chats keep working without a preset rewrite. The old per-dialect settings form becomes a named-profile list/editor and multi-profile model routing is added. Do **host first**, and keep the host stopped during migration.
+v0.4.6 keeps the stable `qwen38` preset id and only renames its card to `Local mode`, so existing v0.3.x chats keep working without a preset rewrite. The old per-dialect settings form becomes a named-profile list/editor and multi-profile model routing is added. Do **host first**, and keep the host stopped during migration.
 
 1. **Stop `dsh web`** and any other process using this `DSH_HOME`; nothing should write sessions while they are migrated.
 2. **Back up** the profile (`cordis.patch.yml`, `package.json`, `pnpm-lock.yaml`, optional `.bak` copies) and `$DSH_HOME/sessions`. The migration script also makes its own timestamped session backup.
-3. **Host compatibility**: DSH must be **0.3.0-alpha.1 or newer within the 0.3.x line (`<0.4.0`)** with Node `^24.22.3` or `>=26.13.1`; interface-checked on released alpha.1 and rc.1..rc.4, runtime-tested on CLI `0.3.0-rc.2` and DSH Desktop `0.3.0-rc.4` with the desktop profile. If the host is 0.2.2, stay on plugin `#v0.3.10`; v0.4.5 cannot mount there.
+3. **Host compatibility**: DSH must be **0.3.0-alpha.1 or newer within the 0.3.x line (`<0.4.0`)** with Node `^24.22.3` or `>=26.13.1`; interface-checked on released alpha.1 and rc.1..rc.4, runtime-tested on CLI `0.3.0-rc.2` and DSH Desktop `0.3.0-rc.4` with the desktop profile. If the host is 0.2.2, stay on plugin `#v0.3.10`; v0.4.6 cannot mount there.
 4. **Install the v0.4 package** in the profile, without starting `dsh web` yet:
 
    ```sh
    cd <profile-dir>   # usually ~/.dsh/profiles/web; Windows: %USERPROFILE%\.dsh\profiles\web
-   npm pkg set 'dependencies.dsh-local-qol=github:Yunado/dsh-local-qol#v0.4.5'
+   npm pkg set 'dependencies.dsh-local-qol=github:Yunado/dsh-local-qol#v0.4.6'
    pnpm install
    ```
 
@@ -220,42 +220,42 @@ Host half = plain ESM JavaScript with JSDoc; the browser half is built by `scrip
 ## 安装
 
 ```sh
-dsh plugin --profile web add github:Yunado/dsh-local-qol#v0.4.5
+dsh plugin --profile web add github:Yunado/dsh-local-qol#v0.4.6
 ```
 
 推荐钉 release tag（最新 tag 见 [Releases](https://github.com/Yunado/dsh-local-qol/releases)）；去掉 `#tag` 即跟随前沿线 `main`。
 
-DSH Desktop（已在 0.3.0-rc.4 实测）：先启动一次 Desktop 初始化 `$DSH_HOME/profiles/desktop`，完全退出后，用 Desktop 自带管理的 `dsh` 命令装进该 profile（`dsh plugin --profile desktop add github:Yunado/dsh-local-qol#v0.4.5`），再重开 Desktop。
+DSH Desktop（已在 0.3.0-rc.4 实测）：先启动一次 Desktop 初始化 `$DSH_HOME/profiles/desktop`，完全退出后，用 Desktop 自带管理的 `dsh` 命令装进该 profile（`dsh plugin --profile desktop add github:Yunado/dsh-local-qol#v0.4.6`），再重开 Desktop。
 
 全新安装：装完后启动 `dsh web`。插件的 bundle patch **声明**了 **`qwen38`** agent preset（卡片名 `Local mode`，完整 roster + qol 压缩后端），未配置默认时把 profile 默认指向它，不在 boot 期间写盘生成任何东西。新会话自动使用。
 
-已有 v0.3.x profile 升级：**先不要重启**。先停 `dsh web`，照下面 [从 v0.3.x 升级到 v0.4.x](#从-v03x-升级到-v04x) 做：装包；稳定 `qwen38` preset id 不变，所以普通 v0.3.x 旧会话不用改写；可选跑脚本只把很老的 `qwen38-qol`（或过渡版 v0.4.0 的 `local`）归一成 `qwen38`，最后再让 v0.4.5 加载。
+已有 v0.3.x profile 升级：**先不要重启**。先停 `dsh web`，照下面 [从 v0.3.x 升级到 v0.4.x](#从-v03x-升级到-v04x) 做：装包；稳定 `qwen38` preset id 不变，所以普通 v0.3.x 旧会话不用改写；可选跑脚本只把很老的 `qwen38-qol`（或过渡版 v0.4.0 的 `local`）归一成 `qwen38`，最后再让 v0.4.6 加载。
 
 ## DSH 兼容性
 
 | DSH 宿主 | 插件版本 | 状态 |
 |---|---|---|
-| 0.3.0-alpha.1 .. 0.3.x（`<0.4.0`；Node `^24.22.3` / `>=26.13.1`） | `#v0.4.5` | 当前线：命名本地 profile 作为 composer 模型别名、官方风格 本地模型 列表/编辑器、本地默认 preset 状态行、稳定 preset id `qwen38`（卡片名 `Local mode`）、0.3.0 世代标准名册、React 19 客户端运行时、对外只暴露 off/low/medium/high/max + 逐档预算与映射、修正 Qwen4/MiniMax 映射、摘要默认保留图片。接口已在已发布 `dsh-v0.3.0-alpha.1` 与 `rc.1..rc.4` 上核对；运行实测 CLI 宿主 `dsh-v0.3.0-rc.2` 与 DSH Desktop `0.3.0-rc.4` 的 desktop profile |
+| 0.3.0-alpha.1 .. 0.3.x（`<0.4.0`；Node `^24.22.3` / `>=26.13.1`） | `#v0.4.6` | 当前线：命名本地 profile 作为 composer 模型别名、官方风格 本地模型 列表/编辑器、本地默认 preset 状态行、稳定 preset id `qwen38`（卡片名 `Local mode`）、0.3.0 世代标准名册、React 19 客户端运行时、对外只暴露 off/low/medium/high/max + 逐档预算与映射、修正 Qwen4/MiniMax 映射、摘要默认保留图片。接口已在已发布 `dsh-v0.3.0-alpha.1` 与 `rc.1..rc.4` 上核对；运行实测 CLI 宿主 `dsh-v0.3.0-rc.2` 与 DSH Desktop `0.3.0-rc.4` 的 desktop profile |
 | 0.2.2-alpha.2 - 0.2.2-rc.5 | `#v0.3.10` | 0.2.2 的最后一条（React 18 客户端运行时）；v0.3.3 及更老的 preset 在该宿主上挂载失败：上游把 `list_agents` 并入 control 主插件并删除了旧名册引用的 `@deepseek-ai/dsh-tool-subagent-control/list-agents` 导出 |
 | 0.2.1-alpha.1 - 0.2.2-alpha.1（生产曾实跑 0.2.1-rc.2） | `#v0.3.3` | 实测通过（生产，0.2.1-alpha.1 与 0.2.1-rc.2）；更老的插件 tag 在该宿主上每轮必炸（上游移除了内置 `{{cwd}}` 提示词变量） |
 | 0.2.0-rc.2 | `#v0.3.2` 或 `#v0.3.3` | 实测通过（生产）；v0.3.3 在其上只做减法，不要求宿主新功能 |
 | 0.1.7-alpha.1 - 0.2.0-rc.1 | `#v0.3.3` | 应可用，同一批缝，未实测 |
 | 0.1.6-alpha.2 及更早 | `#v0.2.0` | 支持线 |
 
-`main` 已面向 0.3.0 宿主名册（`#v0.4.5`）；0.2.2 宿主请钉 `#v0.3.10`，更老的宿主钉 `#v0.2.0`。
+`main` 已面向 0.3.0 宿主名册（`#v0.4.6`）；0.2.2 宿主请钉 `#v0.3.10`，更老的宿主钉 `#v0.2.0`。
 
 ## 从 v0.3.x 升级到 v0.4.x
 
-v0.4.5 保持稳定的 `qwen38` preset id，只把卡片名改成 `Local mode`，所以现有 v0.3.x 聊天不需要改写 preset 继续可用。旧分线设置表单变成命名 profile 列表/编辑器，并加入多 profile 模型路由。必须先升宿主，迁移期间宿主保持停止。
+v0.4.6 保持稳定的 `qwen38` preset id，只把卡片名改成 `Local mode`，所以现有 v0.3.x 聊天不需要改写 preset 继续可用。旧分线设置表单变成命名 profile 列表/编辑器，并加入多 profile 模型路由。必须先升宿主，迁移期间宿主保持停止。
 
 1. **停掉 `dsh web`** 以及所有使用该 `DSH_HOME` 的进程，迁移会话时不能让宿主同时写。
 2. **备份** profile（`cordis.patch.yml`、`package.json`、`pnpm-lock.yaml` 等）和 `$DSH_HOME/sessions`。迁移脚本还会另建带时间戳的会话备份。
-3. **宿主兼容**：需要 DSH **0.3.0-alpha.1 或更新的 0.3.x 线（`<0.4.0`）**，Node `^24.22.3` 或 `>=26.13.1`；接口已在已发布 alpha.1 与 rc.1..rc.4 核对，运行实测 CLI `0.3.0-rc.2` 与 DSH Desktop `0.3.0-rc.4` 的 desktop profile。如果宿主是 0.2.2 线，继续用插件 `#v0.3.10`；v0.4.5 在那上面挂不起来。
+3. **宿主兼容**：需要 DSH **0.3.0-alpha.1 或更新的 0.3.x 线（`<0.4.0`）**，Node `^24.22.3` 或 `>=26.13.1`；接口已在已发布 alpha.1 与 rc.1..rc.4 核对，运行实测 CLI `0.3.0-rc.2` 与 DSH Desktop `0.3.0-rc.4` 的 desktop profile。如果宿主是 0.2.2 线，继续用插件 `#v0.3.10`；v0.4.6 在那上面挂不起来。
 4. **安装 v0.4 包**到 profile，但还不要启动 `dsh web`：
 
    ```sh
    cd <profile-dir>   # 通常是 ~/.dsh/profiles/web；Windows：%USERPROFILE%\.dsh\profiles\web
-   npm pkg set 'dependencies.dsh-local-qol=github:Yunado/dsh-local-qol#v0.4.5'
+   npm pkg set 'dependencies.dsh-local-qol=github:Yunado/dsh-local-qol#v0.4.6'
    pnpm install
    ```
 
