@@ -95,4 +95,7 @@ test('built bundle: ships the experimental reviewer cap/effort controls and sele
   assert.equal(bundle.includes('reviewStatusOff'), true)
   assert.equal(bundle.includes('reviewStatusOn'), true)
   assert.equal(bundle.includes('reviewMaxTokensHint'), true)
+  assert.equal(bundle.includes('reviewMaxTokensPlaceholder'), false)
+  assert.equal(bundle.includes('scrollIntoView'), true)
+  assert.equal(bundle.includes('scroll-margin-bottom: 72px'), true)
 })

@@ -104,7 +104,6 @@ const COPY = {
     experimentalReview: 'Experimental reviewer controls',
     reviewMaxTokens: 'Reviewer output cap',
     reviewMaxTokensHint: 'Experimental, default off. Optional maximum output tokens for auto-review calls through this profile, including hidden thinking and final JSON. Leave blank or 0 to keep existing behavior. Try 4096 to bound runaway output; if the cap is reached, review fails closed and the tool does not execute. Ordinary chat is unchanged.',
-    reviewMaxTokensPlaceholder: 'Off · e.g. 4096',
     reviewEffort: 'Reviewer reasoning effort',
     reviewEffortHint: 'Experimental, default inherit. Overrides reasoning effort for auto-review calls through this profile only. Inherit keeps the profile default; Off disables reviewer thinking; other tiers use this profile\'s mapping and budgets. Lower effort may reduce review accuracy.',
     reviewEffortOptions: ['Inherit profile default', 'Off (no thinking)', 'Low', 'Medium', 'High', 'Max'],
@@ -179,7 +178,6 @@ const COPY = {
     experimentalReview: '实验性评审器设置',
     reviewMaxTokens: '评审器输出上限',
     reviewMaxTokensHint: '实验功能，默认关闭。可选的 auto-review 请求最大输出 token 数，包含隐藏思考和最终 JSON。留空或 0 = 保持原行为。可从 4096 试起以限制失控输出；触到上限时评审 fail closed，工具不执行。普通聊天不受影响。',
-    reviewMaxTokensPlaceholder: '关闭 · 例如 4096',
     reviewEffort: '评审器推理档位',
     reviewEffortHint: '实验功能，默认沿用。只覆盖本配置的 auto-review 请求 reasoning effort。沿用 = 保持配置默认；关闭 = reviewer 不思考；其他档位沿用本配置的映射与预算。较低档位可能降低评审准确性。',
     reviewEffortOptions: ['沿用配置默认', '关闭（不思考）', 'Low', 'Medium', 'High', 'Max'],
@@ -571,6 +569,7 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
   // Password-style display for the API key: masked by default, the eye button
   // toggles between revealing and concealing the stored value.
   const [revealedKey, setRevealedKey] = React.useState(false)
+  const reviewFoldRef = React.useRef(null)
 
   const setDraft = (patch) => setState((s) => ({ ...s, draft: s.draft === null ? null : { ...s.draft, ...patch }, guardError: null, notice: null }))
 
@@ -823,6 +822,16 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
   const customMappingOn = ['low', 'medium', 'high', 'max']
     .some((tier) => String(draft.effortMap?.[tier] ?? '').trim() !== '')
   const reviewActive = reviewControlsActive(draft)
+  const keepReviewInView = () => {
+    const scroll = () => {
+      const fold = reviewFoldRef.current
+      if (fold?.open === true) fold.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+    }
+    // Wait two frames so the native details expansion has laid out its fields
+    // before asking the nearest scroll container to reveal them.
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(scroll))
+    else setTimeout(scroll, 0)
+  }
   const toggleCustomMapping = (on) => {
     if (!on) {
       setDraft({ effortMap: { low: '', medium: '', high: '', max: '', xhigh: '' } })
@@ -1042,11 +1051,12 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
               React.createElement(Input, { className: 'qol-input', inputMode: 'numeric', value: draft.toolChars, onChange: digitsOnly((v) => { setDraft({ toolChars: v }) }) })),
           ),
           React.createElement('details', {
+            ref: reviewFoldRef,
             className: 'qol-fold qol-reviewFold',
             'data-qol-review': true,
             'data-qol-review-active': reviewActive,
           },
-            React.createElement('summary', { className: 'qol-foldHead' },
+            React.createElement('summary', { className: 'qol-foldHead', onClick: keepReviewInView },
               React.createElement('span', { className: 'qol-foldTitle' }, t.experimentalReview),
               React.createElement('span', { className: reviewActive ? 'qol-reviewState qol-reviewStateOn' : 'qol-reviewState' },
                 reviewActive ? t.reviewStatusOn : t.reviewStatusOff),
@@ -1058,7 +1068,6 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
                   React.createElement(Input, {
                     className: 'qol-input',
                     inputMode: 'numeric',
-                    placeholder: t.reviewMaxTokensPlaceholder,
                     value: draft.reviewMaxTokens ?? '',
                     onChange: digitsOnly((v) => { setDraft({ reviewMaxTokens: v }) }),
                   }),

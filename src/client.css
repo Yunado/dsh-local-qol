@@ -344,6 +344,11 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+.qol-reviewFold {
+  /* scrollIntoView(nearest) leaves room above the sticky Save/Cancel footer. */
+  scroll-margin-bottom: 72px;
+}
+
 .qol-reviewState {
   margin-left: 6px;
   font-size: 11px;
