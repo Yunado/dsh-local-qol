@@ -628,3 +628,42 @@ test('client inject: removing a profile unsets profiles.<id> through a path op a
   assert.equal('local-fast' in state.namespaces[0].value.profiles, false)
   assert.equal(state.namespaces[0].value.profiles['local-big'].displayName, 'Big')
 })
+
+test('draftNumberError: reviewer output cap is optional, accepts 0 as off, and rejects malformed values', () => {
+  const draft = client.toDraft({ dialect: 'llamacpp' })
+  assert.equal(client.draftNumberError(draft), null)
+  assert.equal(client.draftNumberError({ ...draft, reviewMaxTokens: '' }), null)
+  assert.equal(client.draftNumberError({ ...draft, reviewMaxTokens: '0' }), null)
+  assert.equal(client.draftNumberError({ ...draft, reviewMaxTokens: '4096' }), null)
+  for (const bad of ['-1', '4.5', 'abc', '4e3', '9007199254740992']) {
+    assert.equal(client.draftNumberError({ ...draft, reviewMaxTokens: bad }), 'invalidReviewMax', bad)
+  }
+})
+
+test('toDraft/toSavePatch: reviewer settings default off/inherit and round-trip explicit opt-in values', () => {
+  assert.deepEqual([...client.REVIEW_EFFORTS], ['inherit', 'off', 'low', 'medium', 'high', 'max'])
+  const defaults = client.toDraft({ dialect: 'llamacpp' })
+  assert.equal(defaults.reviewMaxTokens, '')
+  assert.equal(defaults.reviewEffort, 'inherit')
+  const defaultPatch = client.toSavePatch(defaults)
+  assert.equal(defaultPatch.reviewMaxTokens, 0)
+  assert.equal(defaultPatch.reviewEffort, 'inherit')
+  assert.equal(client.toProfileRecord(defaults).reviewMaxTokens, 0)
+  assert.equal(client.toProfileRecord(defaults).reviewEffort, 'inherit')
+  assert.equal(client.newProfileDraft().reviewMaxTokens, '')
+  assert.equal(client.newProfileDraft().reviewEffort, 'inherit')
+
+  for (const effort of ['inherit', 'off', 'low', 'medium', 'high', 'max']) {
+    const draft = client.toDraft({ dialect: 'llamacpp', reviewMaxTokens: 4096, reviewEffort: effort })
+    assert.equal(draft.reviewMaxTokens, '4096')
+    assert.equal(draft.reviewEffort, effort)
+    const patch = client.toSavePatch(draft)
+    assert.equal(patch.reviewMaxTokens, 4096)
+    assert.equal(patch.reviewEffort, effort)
+  }
+  const zero = client.toSavePatch(client.toDraft({ dialect: 'llamacpp', reviewMaxTokens: 0, reviewEffort: 'bogus' }))
+  assert.equal(zero.reviewMaxTokens, 0)
+  assert.equal(zero.reviewEffort, 'inherit')
+  assert.equal(client.toSavePatch({ ...defaults, reviewMaxTokens: '0' }).reviewMaxTokens, 0)
+  assert.equal(client.toSavePatch({ ...defaults, reviewMaxTokens: '04096' }).reviewMaxTokens, 4096)
+})

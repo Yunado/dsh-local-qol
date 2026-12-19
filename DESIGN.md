@@ -87,6 +87,7 @@ DSH 0.3.0 时代的本地 OpenAI 兼容 LLM 适配插件。零核心补丁、零
 - thinking ON：按 `thinkingLevelMap` 或 family hint/learned map 得出 wire effort，经 `effortField`（`top` / `kwargs` / `both`）发送，并写 `enable_thinking: true`。
 - 预算帽只在 `thinkingOn && effortControl !== false` 时发送；`budget = thinkingBudgets[effort] ?? max ?? xhigh ?? 16384`，经 `budgetField`（`reasoning_budget_tokens` / `thinking_budget` / `none`）发送。
 - `effortControl === false`：仍发所选 effort 名并保持 thinking，只省略 budget 帽；选 `off` 则禁用 thinking；auxiliary 始终强制 thinking off，有工具时 `tool_choice: 'none'`。
+- 实验性 reviewer 覆盖只匹配 `purpose === 'auto-review'`：`reviewEffort` 默认 `inherit`（完全不覆盖 runtime 注入的 effort）；设为 `off` 时不发 reasoning 字段与预算，设为 `low`/`medium`/`high`/`max` 时沿用普通映射与对应 budget。`reviewMaxTokens` 默认未设或 `0`（禁用）；正整数时把该请求的 `max_tokens` 取原上限与它的较小值，超限由后端返回 `finish_reason=length`，DSH reviewer 随即 fail closed。其它 purpose 不读这两个字段。
 - 流式/非流式同路；tool-roster 变更变为事实性 system note `Removed: …` / `Added: …`；developer text 原样保留；控制 token 字符串被清洗；assistant image 拒绝。
 - usage 映射 `completion_tokens_details.reasoning_tokens` 到 reasoningTokens；compaction 请求 `max_tokens = max(options.maxTokens, config.maxTokens)`。
 
@@ -123,6 +124,7 @@ DSH 0.3.0 时代的本地 OpenAI 兼容 LLM 适配插件。零核心补丁、零
   - API 密钥（密码输入 + 眼睛按钮；留空回退 env）。
   - 上下文窗口 + 输出上限 two-col。
   - `思考预算上限`（config key `effortControl`）开关，label/help 解释只控制 budget 帽；ON 时显示思考预算内联区（4 列 Field：low/medium/high/max），OFF 时隐藏预算并显示一句 output-cap 提示，手动映射仍保留。
+  - `实验性 reviewer 设置` subsection：`评审输出上限` 为可空数字输入（空/0 = 关；正整数只帽 auto-review）；`评审推理档位` select 默认 `inherit`，可选 `off` 关 reviewer thinking 或 `low/medium/high/max`。默认设置不改 v0.4.5 的 wire body。
   - 手动 Effort 映射内联区：开关标签 `手动指定发送名 / Set sent names manually`；无可见 legend，上排/下排解释只在 `?` tooltip；四档对齐输入中未改名的档位用 grey placeholder 显示自己的原名 `low / medium / high / max`，模型提示只预填真正改名的档位（同名映射留空）；预算仍取所选档位。
   - 压缩触发点：一行只读状态 `85% · ~891.3K / 1M`（`.qol-triggerStatusText`）；标题右侧裸开关，无可见“手动”标签；auto 时仅此状态，不显示上限；打开后仅 `.qol-slider` token 滑杆，状态随拇指实时更新，并在同一行右侧显示 `滑杆上限 N tokens`（`.qol-triggerMaxNote`）；无数字输入框、无滑杆右侧百分比。早压缩黄条在下方。
   - 摘要保留图片 switch（默认 ON；关 = 摘要预填充图片换文本占位符）；保留近期思考（`?` 说明只裁摘要 prefill 的 thinking，回答/工具调用不动，0 全剥）/ 工具结果字数帽 two-col。错误留在灰卡内 footer 上方。
@@ -134,5 +136,5 @@ DSH 0.3.0 时代的本地 OpenAI 兼容 LLM 适配插件。零核心补丁、零
 - preset id 迁移脚本处理 v3/v4 concatenated zstd frames，先结构预检 torn frame，再逐文件备份并只改 session header 的 `agentPreset` 和 `agent-preset/selected` 事件里的遗留 `qwen38-qol`/`local` 为 `qwen38`；保持首帧只含 header 行、原始尾换行，round-trip 校验，幂等。
 - 兼容：DSH 0.3.0-alpha.1..0.3.x（<0.4.0）用 v0.4.5（接口在已发布 alpha.1 与 rc.1..rc.4 上核对；运行实测 CLI 0.3.0-rc.2 与 DSH Desktop 0.3.0-rc.4 的 desktop profile）；0.2.2-alpha.2..rc.5 用 v0.3.10；更老宿主用 v0.3.3/v0.2.0。旧 profile 配置（顶层 + lines）解析兼容，普通 v0.3.x 会话保持 `qwen38` 不用迁移，仅很老的 `qwen38-qol` 会话需要归一。
 - 测试：`node --test "test/**/*.test.js"` 覆盖 config/env/legacy、wire 各 dialect/effort/budget、adapter 路由/探测/重试/流协议、backend policies/trim/cap、client 校验/映射/profile API/配置落盘、built bundle smoke、preset 名册与迁移脚本。
-- 测试（2026-12-19）：`node --test "test/**/*.test.js"` 216/216 通过（含可选 session affinity hint 的 12 项新增覆盖）。
+- 测试（2026-12-19）：`node --test "test/**/*.test.js"` 231/231 通过（含可选 session affinity hint 与实验性 reviewer 覆盖）。
 - 既有 v0.4 实测（2026-12-17）：`build-client` smoke 通过；真实 HTTP mock server 验证 custom profile 的 wire URL/model/effort/budget；真实 3090 UI 验证 Add/Edit/Delete、卡片/选择器显示与 composer 切换、auto/manual token 触发与状态行（~K/百分比）、早压缩黄条与越界拒绝保存。

@@ -73,3 +73,21 @@ test('built bundle: apply registers the settings section with a working load fac
   assert.equal(loaded.ok, true)
   assert.equal(loaded.value.revision, 1)
 })
+
+test('built bundle: ships the experimental reviewer cap/effort controls and select styling', () => {
+  const bundle = readFileSync('lib/client.js', 'utf8')
+  for (const marker of [
+    'Experimental reviewer controls',
+    'Reviewer output cap',
+    'Reviewer reasoning effort',
+    'experimentalReview:',
+    'reviewMaxTokens:',
+    'reviewEffort:',
+    'data-qol-review-effort',
+    'invalidReviewMax',
+  ]) {
+    assert.equal(bundle.includes(marker), true, `built bundle is missing ${marker}`)
+  }
+  assert.equal(bundle.includes('.qol-select'), true)
+  assert.equal(bundle.includes('reviewMaxTokensHint'), true)
+})

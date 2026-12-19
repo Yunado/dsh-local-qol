@@ -49,6 +49,9 @@ export const DEFAULT_LLAMA_MODEL = 'local-model'
 /** The single provider route id this plugin registers unless configured otherwise. Kept as `qwen38` so existing profiles, sessions and default-model rows keep resolving. */
 export const DEFAULT_PROVIDER = 'qwen38'
 
+/** Experimental reviewer overrides: inherit leaves the caller's effort untouched. */
+export const REVIEW_EFFORTS = Object.freeze(['inherit', 'off', 'low', 'medium', 'high', 'max'])
+
 /**
  * Server dialects: `llamacpp` = standard OpenAI-compatible llama-server family
  * (effort defaults to `chat_template_kwargs.reasoning_effort`; budget
@@ -225,6 +228,14 @@ export function resolveConfig(config = {}, env = process.env) {
   const provider = Array.isArray(config.provider)
     ? config.provider.map((route) => String(route).trim()).filter((route) => route !== '')
     : [DEFAULT_PROVIDER]
+  // Experimental reviewer overrides. Absence means v0.4.5's inherited effort
+  // and uncapped request body. A positive cap bounds generated tokens for
+  // auto-review calls only; `0`/invalid disables it. `inherit` never overrides.
+  const reviewMaxTokens = intSetting(config.reviewMaxTokens, envRead('REVIEW_MAX_TOKENS'), undefined)
+  const reviewEffort = setting(config.reviewEffort, envRead('REVIEW_EFFORT'), 'inherit').toLowerCase()
+  if (!REVIEW_EFFORTS.includes(reviewEffort)) {
+    throw new Error(`dsh-local-qol: reviewEffort must be one of ${REVIEW_EFFORTS.map((effort) => `"${effort}"`).join(', ')}, got "${reviewEffort}"`)
+  }
 
   const contextWindow = intSetting(config.contextWindow, envRead('CONTEXT_WINDOW'), contextWindowDefault)
   const maxTokens = intSetting(config.maxTokens, envRead('MAX_TOKENS'), maxTokensDefault)
@@ -291,6 +302,8 @@ export function resolveConfig(config = {}, env = process.env) {
       ? config.includeUsage
       : true,
     provider: provider.length > 0 ? provider : [DEFAULT_PROVIDER],
+    reviewMaxTokens,
+    reviewEffort,
   }
   // Named local-server profiles. The default profile is always the legacy
   // top-level server above so existing sessions keep their model id. Each

@@ -40,6 +40,7 @@ import {
   DEFAULT_TABBYAPI_MAX_TOKENS,
   DEFAULT_TABBYAPI_MODEL,
   DEFAULT_THINKING_BUDGETS,
+  REVIEW_EFFORTS,
 } from './config.js'
 import { DEFAULT_TRIM_KNOBS } from './prepare.js'
 import { autoCompactTriggerTokens, wallGuardTokens } from './trigger.js'
@@ -165,6 +166,8 @@ function profileForm() {
     effortControl: Schema.boolean().default(true),
     thinkingLevelMap: Schema.dict(Schema.string()).default({}),
     includeUsage: Schema.boolean().default(true),
+    reviewMaxTokens: Schema.number(),
+    reviewEffort: Schema.string().default('inherit'),
     summarize: Schema.object({
       images: Schema.string().default(DEFAULT_TRIM_KNOBS.images),
       keepTurns: Schema.number().default(DEFAULT_TRIM_KNOBS.keepTurns),
@@ -222,6 +225,8 @@ function buildSchema(mark) {
     effortControl: mark(Schema.boolean()).default(true),
     thinkingLevelMap: mark(Schema.dict(Schema.string())).default({}),
     includeUsage: mark(Schema.boolean()).default(true),
+    reviewMaxTokens: mark(Schema.number()),
+    reviewEffort: mark(Schema.string()).default('inherit'),
     summarize: Schema.object({
       images: mark(Schema.string()).default(DEFAULT_TRIM_KNOBS.images),
       keepTurns: mark(Schema.number()).default(DEFAULT_TRIM_KNOBS.keepTurns),
@@ -288,6 +293,16 @@ export function validateSection(value) {
   if (typeof value.line === 'string' && value.line.trim() !== '' && !DIALECTS.includes(value.line.trim())) {
     throw new Error(`dsh-local-qol: line must be empty or one of ${DIALECTS.map((d) => `"${d}"`).join(', ')}, got "${value.line}"`)
   }
+  const checkReviewSettings = (source, where) => {
+    if (source.reviewMaxTokens !== undefined
+      && (!Number.isInteger(source.reviewMaxTokens) || source.reviewMaxTokens < 0)) {
+      throw new Error(`dsh-local-qol: ${where}reviewMaxTokens must be 0 (off) or a positive integer, got ${String(source.reviewMaxTokens)}`)
+    }
+    if (source.reviewEffort !== undefined && !REVIEW_EFFORTS.includes(source.reviewEffort)) {
+      throw new Error(`dsh-local-qol: ${where}reviewEffort must be one of ${REVIEW_EFFORTS.map((effort) => `"${effort}"`).join(', ')}, got "${String(source.reviewEffort)}"`)
+    }
+  }
+  checkReviewSettings(value, '')
   const budgets = value.thinkingBudgets ?? {}
   for (const [effort, budgetTokens] of Object.entries(budgets)) {
     if (!Number.isInteger(budgetTokens) || budgetTokens <= 0) {
@@ -356,6 +371,7 @@ export function validateSection(value) {
   // room cross check on top for the active line only.
   for (const [lineName, line] of Object.entries(value.lines ?? {})) {
     if (line === undefined || line === null || typeof line !== 'object') continue
+    checkReviewSettings(line, `lines.${lineName}.`)
     for (const knob of ['contextWindow', 'maxTokens']) {
       const raw = line[knob]
       if (raw !== undefined && (!Number.isInteger(raw) || raw <= 0)) {
@@ -429,6 +445,7 @@ export function validateSection(value) {
     if (profile.defaultEffort !== undefined && profile.defaultEffort !== 'off' && (profile.thinkingBudgets ?? {})[profile.defaultEffort] === undefined) {
       throw new Error(`dsh-local-qol: ${where}defaultEffort "${profile.defaultEffort}" is not a declared effort ("off" + thinkingBudgets keys)`)
     }
+    checkReviewSettings(profile, where)
     if (profile.compactThresholdPct !== undefined
       && (!Number.isInteger(profile.compactThresholdPct)
         || profile.compactThresholdPct < 50 || profile.compactThresholdPct > 99)) {

@@ -43,6 +43,9 @@ const NS = 'qwen38'
 /** Session-bound agent preset id whose card name is Local mode. */
 const PRESET_ID = 'qwen38'
 
+/** Experimental reviewer controls: inherit keeps the caller's effort, off disables thinking. */
+export const REVIEW_EFFORTS = Object.freeze(['inherit', 'off', 'low', 'medium', 'high', 'max'])
+
 /** Password-reveal icons: an open eye while revealed, a slashed eye while concealed. */
 const EYE_OPEN = React.createElement('svg', { width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', ariaHidden: true },
   React.createElement('path', { d: 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z' }),
@@ -98,6 +101,13 @@ const COPY = {
     keepTurns: 'Keep recent reasoning',
     keepTurnsHint: 'Only thinking from the most recent assistant turns is kept in the summarizer prefill. Visible answers and tool calls are unchanged; 0 = off (all thinking stripped).',
     toolChars: 'Tool result cap (0 = off)',
+    experimentalReview: 'Experimental reviewer controls',
+    reviewMaxTokens: 'Reviewer output cap',
+    reviewMaxTokensHint: 'Experimental, default off. Optional maximum output tokens for auto-review calls through this profile, including hidden thinking and final JSON. Leave blank or 0 to keep existing behavior. Try 4096 to bound runaway output; if the cap is reached, review fails closed and the tool does not execute. Ordinary chat is unchanged.',
+    reviewMaxTokensPlaceholder: 'Off · e.g. 4096',
+    reviewEffort: 'Reviewer reasoning effort',
+    reviewEffortHint: 'Experimental, default inherit. Overrides reasoning effort for auto-review calls through this profile only. Inherit keeps the profile default; Off disables reviewer thinking; other tiers use this profile\'s mapping and budgets. Lower effort may reduce review accuracy.',
+    reviewEffortOptions: ['Inherit profile default', 'Off (no thinking)', 'Low', 'Medium', 'High', 'Max'],
     save: 'Save',
     saving: 'Saving…',
     saved: 'Saved',
@@ -105,6 +115,7 @@ const COPY = {
     notFound: 'This plugin has not registered a settings section on the host side (restart DSH web after installing the plugin, then reopen this page).',
     conflict: 'Someone else changed these settings while you were editing. Your edits were discarded; the latest values are shown.',
     invalidNumber: 'Every number field must be a positive whole number.',
+    invalidReviewMax: 'Reviewer output cap must be blank or a positive whole number (0 = off).',
     invalidTrim: 'Keep-turns and tool-result cap must be non-negative whole numbers (0 = off).',
     compactTrigger: 'Compaction trigger',
     compactTriggerManual: 'Manual trigger',
@@ -163,6 +174,13 @@ const COPY = {
     keepTurns: '保留近期思考',
     keepTurnsHint: '摘要预填充只保留最近这些助手轮的思考内容；可见回答和工具调用不受影响；0 = 关，全部不保留。',
     toolChars: '工具结果上限（0 = 关）',
+    experimentalReview: '实验性 reviewer 设置',
+    reviewMaxTokens: '评审输出上限',
+    reviewMaxTokensHint: '实验功能，默认关闭。可选的 auto-review 请求最大输出 token 数，包含隐藏思考和最终 JSON。留空或 0 = 保持原行为。可从 4096 试起以限制失控输出；触到上限时评审 fail closed，工具不执行。普通聊天不受影响。',
+    reviewMaxTokensPlaceholder: '关闭 · 例如 4096',
+    reviewEffort: '评审推理档位',
+    reviewEffortHint: '实验功能，默认沿用。只覆盖本配置的 auto-review 请求 reasoning effort。沿用 = 保持配置默认；关闭 = reviewer 不思考；其他档位沿用本配置的映射与预算。较低档位可能降低评审准确性。',
+    reviewEffortOptions: ['沿用配置默认', '关闭（不思考）', 'Low', 'Medium', 'High', 'Max'],
     save: '保存',
     saving: '保存中…',
     saved: '已保存',
@@ -170,6 +188,7 @@ const COPY = {
     notFound: '宿主还没有注册这个插件的设置页。安装或更新插件后重启 DSH web，再重新打开本页。',
     conflict: '有人在你编辑时修改了这些设置。你的改动已丢弃，当前显示的是最新值。',
     invalidNumber: '所有数字字段必须是正整数。',
+    invalidReviewMax: '评审输出上限必须留空，或填正整数（0 = 关闭）。',
     invalidTrim: '保留轮数与工具结果上限必须是非负整数（0 = 关）。',
     compactTrigger: '压缩触发点',
     compactTriggerManual: '手动触发点',
@@ -415,6 +434,10 @@ export function toDraft(value) {
       ? (src.defaultEffort === 'xhigh' ? 'max' : src.defaultEffort)
       : 'medium',
     effortControl: src.effortControl !== false,
+    reviewMaxTokens: Number.isInteger(src.reviewMaxTokens) && src.reviewMaxTokens > 0
+      ? String(src.reviewMaxTokens)
+      : '',
+    reviewEffort: REVIEW_EFFORTS.includes(src.reviewEffort) ? src.reviewEffort : 'inherit',
     images: summarize.images ?? 'keep',
     keepTurns: String(summarize.keepTurns ?? 5),
     toolChars: String(summarize.toolChars ?? 2000),
@@ -461,6 +484,10 @@ export function toSavePatch(draft) {
     defaultThinkingBudget: Number.parseInt(draft.defaultBudget, 10),
     defaultEffort: draft.defaultEffort,
     effortControl: draft.effortControl,
+    reviewMaxTokens: String(draft.reviewMaxTokens ?? '').trim() === ''
+      ? 0
+      : Number.parseInt(draft.reviewMaxTokens, 10),
+    reviewEffort: REVIEW_EFFORTS.includes(draft.reviewEffort) ? draft.reviewEffort : 'inherit',
     // Sparse update writes every exposed key explicitly (empty = no manual
     // override) so deep-merge cannot leave stale entries behind; the hidden
     // legacy xhigh slot is always cleared.
@@ -1009,6 +1036,29 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
             React.createElement(Field, { label: t.toolChars },
               React.createElement(Input, { className: 'qol-input', inputMode: 'numeric', value: draft.toolChars, onChange: digitsOnly((v) => { setDraft({ toolChars: v }) }) })),
           ),
+          React.createElement('div', { className: 'qol-subsection', 'data-qol-review': true },
+            React.createElement('div', { className: 'qol-subsectionTitle' }, t.experimentalReview),
+            React.createElement('div', { className: 'qol-row2' },
+              React.createElement(Field, { label: t.reviewMaxTokens, help: t.reviewMaxTokensHint },
+                React.createElement(Input, {
+                  className: 'qol-input',
+                  inputMode: 'numeric',
+                  placeholder: t.reviewMaxTokensPlaceholder,
+                  value: draft.reviewMaxTokens ?? '',
+                  onChange: digitsOnly((v) => { setDraft({ reviewMaxTokens: v }) }),
+                }),
+              ),
+              React.createElement(Field, { label: t.reviewEffort, help: t.reviewEffortHint },
+                React.createElement('select', {
+                  className: 'qol-select',
+                  'aria-label': t.reviewEffort,
+                  'data-qol-review-effort': draft.reviewEffort ?? 'inherit',
+                  value: draft.reviewEffort ?? 'inherit',
+                  onChange: (e) => { setDraft({ reviewEffort: e.target.value }) },
+                }, REVIEW_EFFORTS.map((effort, index) => React.createElement('option', { key: effort, value: effort }, t.reviewEffortOptions[index]))),
+              ),
+            ),
+          ),
         ),
       ),
       // Save errors stay inside the editing surface above the action row. Guard
@@ -1117,6 +1167,11 @@ export function draftNumberError(draft) {
   if (positive.some((text) => /^\d+$/.test(String(text)) === false || Number.parseInt(text, 10) <= 0)) return 'invalidNumber'
   const trims = [draft.keepTurns, draft.toolChars]
   if (trims.some((text) => /^\d+$/.test(String(text)) === false)) return 'invalidTrim'
+  const reviewCap = String(draft.reviewMaxTokens ?? '').trim()
+  if (reviewCap !== '') {
+    const parsed = /^\d+$/.test(reviewCap) ? Number.parseInt(reviewCap, 10) : NaN
+    if (!Number.isSafeInteger(parsed) || parsed < 0) return 'invalidReviewMax'
+  }
   return null
 }
 

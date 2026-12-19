@@ -359,3 +359,47 @@ test('validateSection: each named profile is live and validates its own dialect,
     },
   }))
 })
+
+test('sectionSchema: experimental reviewer fields default off/inherit and persist on top-level and named profiles', () => {
+  const defaults = sectionSchema()({})
+  assert.equal(defaults.reviewMaxTokens, undefined)
+  assert.equal(defaults.reviewEffort, 'inherit')
+  const resolved = sectionSchema()({
+    reviewMaxTokens: 4096,
+    reviewEffort: 'off',
+    profiles: {
+      limited: { reviewMaxTokens: 2048, reviewEffort: 'low' },
+      inherited: { model: 'plain' },
+    },
+  })
+  assert.equal(resolved.reviewMaxTokens, 4096)
+  assert.equal(resolved.reviewEffort, 'off')
+  assert.equal(resolved.profiles.limited.reviewMaxTokens, 2048)
+  assert.equal(resolved.profiles.limited.reviewEffort, 'low')
+  assert.equal(resolved.profiles.inherited.reviewMaxTokens, undefined)
+  assert.equal(resolved.profiles.inherited.reviewEffort, 'inherit')
+  assert.equal(resolved.reviewMaxTokens, 4096)
+  assert.throws(() => sectionSchema()({ reviewMaxTokens: 'many' }))
+  assert.throws(() => sectionSchema()({ reviewEffort: 7 }))
+  assert.equal(sectionSchema()({ reviewMaxTokens: 0 }).reviewMaxTokens, 0)
+})
+
+test('validateSection: reviewer output cap and effort accept only documented values at top level and in profiles', () => {
+  validateSection({ reviewMaxTokens: undefined, reviewEffort: 'inherit' })
+  for (const effort of ['inherit', 'off', 'low', 'medium', 'high', 'max']) {
+    validateSection({ reviewEffort: effort })
+    validateSection({ profiles: { p: { reviewEffort: effort } } })
+  }
+  validateSection({ reviewMaxTokens: 0 })
+  validateSection({ reviewMaxTokens: 4096, reviewEffort: 'off' })
+  validateSection({ profiles: { p: { reviewMaxTokens: 4096, reviewEffort: 'low' } } })
+
+  for (const bad of [-1, 1.5, 4096.25, '4096']) {
+    assert.throws(() => validateSection({ reviewMaxTokens: bad }), /reviewMaxTokens must be 0 \(off\) or a positive integer/)
+    assert.throws(() => validateSection({ profiles: { p: { reviewMaxTokens: bad } } }), /profiles\.p\.reviewMaxTokens must be 0 \(off\) or a positive integer/)
+  }
+  assert.throws(() => validateSection({ reviewEffort: 'automatic' }), /reviewEffort must be one of/)
+  assert.throws(() => validateSection({ profiles: { p: { reviewEffort: 'HIGH' } } }), /profiles\.p\.reviewEffort must be one of/)
+  assert.throws(() => validateSection({ lines: { llamacpp: { reviewMaxTokens: -1 } } }), /lines\.llamacpp\.reviewMaxTokens/)
+  assert.throws(() => validateSection({ lines: { ninfer: { reviewEffort: 'automatic' } } }), /lines\.ninfer\.reviewEffort/)
+})

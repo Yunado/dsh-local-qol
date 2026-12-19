@@ -11,7 +11,7 @@
  * @module dsh-local-qol/wire
  */
 
-import { DEFAULT_THINKING_BUDGETS } from './config.js'
+import { DEFAULT_THINKING_BUDGETS, REVIEW_EFFORTS } from './config.js'
 
 /** A message content block this adapter cannot represent on the wire. */
 export const UNSUPPORTED_CONTENT_CODE = 'UNSUPPORTED_CONTENT'
@@ -393,7 +393,19 @@ export function buildQwenBody(options, fallbackModel, config, imageDataUrls, wir
   const maxTokens = options.purpose === 'compaction' && typeof config.maxTokens === 'number'
     ? Math.max(options.maxTokens ?? 0, config.maxTokens)
     : options.maxTokens
-  if (maxTokens !== undefined) body.max_tokens = maxTokens
+  // Experimental auto-review output cap: bound hidden reasoning plus the final
+  // JSON without changing the caller's effort or any ordinary chat body.
+  const reviewCap = options.purpose === 'auto-review'
+    && Number.isInteger(config.reviewMaxTokens) && config.reviewMaxTokens > 0
+    ? config.reviewMaxTokens
+    : undefined
+  const effectiveMaxTokens = reviewCap === undefined
+    ? maxTokens
+    : Math.min(
+      typeof maxTokens === 'number' ? maxTokens : (typeof config.maxTokens === 'number' ? config.maxTokens : reviewCap),
+      reviewCap,
+    )
+  if (effectiveMaxTokens !== undefined) body.max_tokens = effectiveMaxTokens
   if (options.stop?.length) body.stop = [...options.stop]
   if (config.includeUsage) body.stream_options = { include_usage: true }
 
@@ -403,7 +415,16 @@ export function buildQwenBody(options, fallbackModel, config, imageDataUrls, wir
   // the caller sets an effort: their bounded output cap must stay available
   // for the visible result (the stock llm-deepseek adapter does the same).
   const auxiliary = options.purpose === 'compaction' || options.purpose === 'session-title'
-  const effort = typeof options.reasoningEffort === 'string' ? options.reasoningEffort : undefined
+  // Experimental reviewer effort override: `inherit` preserves the runtime's
+  // defaulted effort, `off` disables thinking, and explicit tiers reuse the
+  // ordinary effort mapping/budgets. No other purpose consults this setting.
+  const reviewEffort = options.purpose === 'auto-review'
+    && typeof config.reviewEffort === 'string'
+    && config.reviewEffort !== 'inherit'
+    && REVIEW_EFFORTS.includes(config.reviewEffort)
+    ? config.reviewEffort
+    : undefined
+  const effort = reviewEffort ?? (typeof options.reasoningEffort === 'string' ? options.reasoningEffort : undefined)
   // Effort name and thinking stay on whenever a non-off effort is selected;
   // `effortControl` gates only the per-tier reasoning budget cap. With the cap
   // off the selected effort name is still sent (through the manual mapping if

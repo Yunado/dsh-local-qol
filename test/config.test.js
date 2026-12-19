@@ -4,7 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createVolatile, updateVolatile } from '@deepseek-ai/cosmokit'
-import { resolveConfig, DEFAULT_BASE_URL, DEFAULT_LLAMA_BASE_URL, DEFAULT_TABBYAPI_BASE_URL, DEFAULT_TABBYAPI_MODEL, DEFAULT_TABBYAPI_CONTEXT_WINDOW, DEFAULT_TABBYAPI_MAX_TOKENS, DEFAULT_OMLX_BASE_URL, DEFAULT_OMLX_MODEL, DEFAULT_OMLX_CONTEXT_WINDOW, DEFAULT_OMLX_MAX_TOKENS, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, DEFAULT_MODEL, DEFAULT_LLAMA_MODEL, DEFAULT_THINKING_BUDGETS } from '../src/config.js'
+import { resolveConfig, DEFAULT_BASE_URL, DEFAULT_LLAMA_BASE_URL, DEFAULT_TABBYAPI_BASE_URL, DEFAULT_TABBYAPI_MODEL, DEFAULT_TABBYAPI_CONTEXT_WINDOW, DEFAULT_TABBYAPI_MAX_TOKENS, DEFAULT_OMLX_BASE_URL, DEFAULT_OMLX_MODEL, DEFAULT_OMLX_CONTEXT_WINDOW, DEFAULT_OMLX_MAX_TOKENS, DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, DEFAULT_MODEL, DEFAULT_LLAMA_MODEL, DEFAULT_THINKING_BUDGETS, REVIEW_EFFORTS } from '../src/config.js'
 
 test('resolveConfig: built-in defaults open on the general default (llama.cpp line)', () => {
   const resolved = resolveConfig({}, {})
@@ -264,4 +264,52 @@ test('resolveConfig: named profiles resolve independently while the top-level fo
   assert.equal(fast.effortControl, true)
   // Custom profiles do not re-enter line selection or carry other profiles.
   assert.deepEqual(fast.profiles, {})
+})
+
+test('resolveConfig: experimental reviewer controls default off/inherit and accept explicit profile values', () => {
+  assert.deepEqual([...REVIEW_EFFORTS], ['inherit', 'off', 'low', 'medium', 'high', 'max'])
+  const defaults = resolveConfig({}, {})
+  assert.equal(defaults.reviewMaxTokens, undefined)
+  assert.equal(defaults.reviewEffort, 'inherit')
+  for (const effort of ['inherit', 'off', 'low', 'medium', 'high', 'max']) {
+    assert.equal(resolveConfig({ reviewEffort: effort }, {}).reviewEffort, effort)
+  }
+  assert.equal(resolveConfig({ reviewMaxTokens: 4096 }, {}).reviewMaxTokens, 4096)
+  assert.equal(resolveConfig({ reviewMaxTokens: 0 }, {}).reviewMaxTokens, undefined)
+  assert.equal(resolveConfig({ reviewMaxTokens: -5 }, {}).reviewMaxTokens, undefined)
+  assert.equal(resolveConfig({ reviewMaxTokens: 4.5 }, {}).reviewMaxTokens, undefined)
+  assert.throws(() => resolveConfig({ reviewEffort: 'automatic' }, {}), /reviewEffort must be one of/)
+})
+
+test('resolveConfig: reviewer env variables supply defaults and profile values override them', () => {
+  const env = {
+    DSH_LOCAL_QOL_REVIEW_MAX_TOKENS: '4096',
+    DSH_LOCAL_QOL_REVIEW_EFFORT: 'off',
+    DSH_QWEN38_REVIEW_MAX_TOKENS: '8192',
+    DSH_QWEN38_REVIEW_EFFORT: 'high',
+  }
+  const fromEnv = resolveConfig({}, env)
+  assert.equal(fromEnv.reviewMaxTokens, 4096)
+  assert.equal(fromEnv.reviewEffort, 'off')
+  const legacyEnv = resolveConfig({}, {
+    DSH_QWEN38_REVIEW_MAX_TOKENS: '2048',
+    DSH_QWEN38_REVIEW_EFFORT: 'low',
+  })
+  assert.equal(legacyEnv.reviewMaxTokens, 2048)
+  assert.equal(legacyEnv.reviewEffort, 'low')
+  const rowWins = resolveConfig({ reviewMaxTokens: 8192, reviewEffort: 'max' }, env)
+  assert.equal(rowWins.reviewMaxTokens, 8192)
+  assert.equal(rowWins.reviewEffort, 'max')
+  assert.equal(resolveConfig({ reviewMaxTokens: '4096', reviewEffort: 'off' }, {}).reviewMaxTokens, 4096)
+
+  const profiled = resolveConfig({
+    profiles: {
+      limited: { reviewMaxTokens: 4096, reviewEffort: 'off' },
+      inherited: { model: 'plain' },
+    },
+  }, {})
+  assert.equal(profiled.profiles.limited.reviewMaxTokens, 4096)
+  assert.equal(profiled.profiles.limited.reviewEffort, 'off')
+  assert.equal(profiled.profiles.inherited.reviewMaxTokens, undefined)
+  assert.equal(profiled.profiles.inherited.reviewEffort, 'inherit')
 })
