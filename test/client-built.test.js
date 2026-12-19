@@ -89,5 +89,10 @@ test('built bundle: ships the experimental reviewer cap/effort controls and sele
     assert.equal(bundle.includes(marker), true, `built bundle is missing ${marker}`)
   }
   assert.equal(bundle.includes('.qol-select'), true)
+  assert.equal(bundle.includes('.qol-selectWrap'), true)
+  assert.equal(bundle.includes('.qol-selectChevron'), true)
+  assert.equal(bundle.includes('.qol-reviewFold'), true)
+  assert.equal(bundle.includes('reviewStatusOff'), true)
+  assert.equal(bundle.includes('reviewStatusOn'), true)
   assert.equal(bundle.includes('reviewMaxTokensHint'), true)
 })

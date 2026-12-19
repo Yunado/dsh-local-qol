@@ -667,3 +667,13 @@ test('toDraft/toSavePatch: reviewer settings default off/inherit and round-trip 
   assert.equal(client.toSavePatch({ ...defaults, reviewMaxTokens: '0' }).reviewMaxTokens, 0)
   assert.equal(client.toSavePatch({ ...defaults, reviewMaxTokens: '04096' }).reviewMaxTokens, 4096)
 })
+
+test('reviewControlsActive: experimental reviewer disclosure reports Off until a cap or effort override is set', () => {
+  assert.equal(client.reviewControlsActive({ reviewMaxTokens: '', reviewEffort: 'inherit' }), false)
+  assert.equal(client.reviewControlsActive({ reviewMaxTokens: '0', reviewEffort: 'inherit' }), false)
+  assert.equal(client.reviewControlsActive({ reviewMaxTokens: '000', reviewEffort: 'inherit' }), false)
+  assert.equal(client.reviewControlsActive({ reviewMaxTokens: '4096', reviewEffort: 'inherit' }), true)
+  assert.equal(client.reviewControlsActive({ reviewMaxTokens: '', reviewEffort: 'off' }), true)
+  assert.equal(client.reviewControlsActive({ reviewMaxTokens: '0', reviewEffort: 'low' }), true)
+  assert.equal(client.reviewControlsActive({}), false)
+})

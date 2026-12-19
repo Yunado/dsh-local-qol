@@ -108,6 +108,8 @@ const COPY = {
     reviewEffort: 'Reviewer reasoning effort',
     reviewEffortHint: 'Experimental, default inherit. Overrides reasoning effort for auto-review calls through this profile only. Inherit keeps the profile default; Off disables reviewer thinking; other tiers use this profile\'s mapping and budgets. Lower effort may reduce review accuracy.',
     reviewEffortOptions: ['Inherit profile default', 'Off (no thinking)', 'Low', 'Medium', 'High', 'Max'],
+    reviewStatusOff: 'Off',
+    reviewStatusOn: 'On',
     save: 'Save',
     saving: 'Saving…',
     saved: 'Saved',
@@ -174,13 +176,15 @@ const COPY = {
     keepTurns: '保留近期思考',
     keepTurnsHint: '摘要预填充只保留最近这些助手轮的思考内容；可见回答和工具调用不受影响；0 = 关，全部不保留。',
     toolChars: '工具结果上限（0 = 关）',
-    experimentalReview: '实验性 reviewer 设置',
-    reviewMaxTokens: '评审输出上限',
+    experimentalReview: '实验性评审器设置',
+    reviewMaxTokens: '评审器输出上限',
     reviewMaxTokensHint: '实验功能，默认关闭。可选的 auto-review 请求最大输出 token 数，包含隐藏思考和最终 JSON。留空或 0 = 保持原行为。可从 4096 试起以限制失控输出；触到上限时评审 fail closed，工具不执行。普通聊天不受影响。',
     reviewMaxTokensPlaceholder: '关闭 · 例如 4096',
-    reviewEffort: '评审推理档位',
+    reviewEffort: '评审器推理档位',
     reviewEffortHint: '实验功能，默认沿用。只覆盖本配置的 auto-review 请求 reasoning effort。沿用 = 保持配置默认；关闭 = reviewer 不思考；其他档位沿用本配置的映射与预算。较低档位可能降低评审准确性。',
     reviewEffortOptions: ['沿用配置默认', '关闭（不思考）', 'Low', 'Medium', 'High', 'Max'],
+    reviewStatusOff: '关闭',
+    reviewStatusOn: '已启用',
     save: '保存',
     saving: '保存中…',
     saved: '已保存',
@@ -818,6 +822,7 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
   // off writes blanks so the adapter falls back to automatic discovery.
   const customMappingOn = ['low', 'medium', 'high', 'max']
     .some((tier) => String(draft.effortMap?.[tier] ?? '').trim() !== '')
+  const reviewActive = reviewControlsActive(draft)
   const toggleCustomMapping = (on) => {
     if (!on) {
       setDraft({ effortMap: { low: '', medium: '', high: '', max: '', xhigh: '' } })
@@ -1036,26 +1041,40 @@ function QwenLocalSectionEntry({ useLocale, load, save, remove }) {
             React.createElement(Field, { label: t.toolChars },
               React.createElement(Input, { className: 'qol-input', inputMode: 'numeric', value: draft.toolChars, onChange: digitsOnly((v) => { setDraft({ toolChars: v }) }) })),
           ),
-          React.createElement('div', { className: 'qol-subsection', 'data-qol-review': true },
-            React.createElement('div', { className: 'qol-subsectionTitle' }, t.experimentalReview),
-            React.createElement('div', { className: 'qol-row2' },
-              React.createElement(Field, { label: t.reviewMaxTokens, help: t.reviewMaxTokensHint },
-                React.createElement(Input, {
-                  className: 'qol-input',
-                  inputMode: 'numeric',
-                  placeholder: t.reviewMaxTokensPlaceholder,
-                  value: draft.reviewMaxTokens ?? '',
-                  onChange: digitsOnly((v) => { setDraft({ reviewMaxTokens: v }) }),
-                }),
-              ),
-              React.createElement(Field, { label: t.reviewEffort, help: t.reviewEffortHint },
-                React.createElement('select', {
-                  className: 'qol-select',
-                  'aria-label': t.reviewEffort,
-                  'data-qol-review-effort': draft.reviewEffort ?? 'inherit',
-                  value: draft.reviewEffort ?? 'inherit',
-                  onChange: (e) => { setDraft({ reviewEffort: e.target.value }) },
-                }, REVIEW_EFFORTS.map((effort, index) => React.createElement('option', { key: effort, value: effort }, t.reviewEffortOptions[index]))),
+          React.createElement('details', {
+            className: 'qol-fold qol-reviewFold',
+            'data-qol-review': true,
+            'data-qol-review-active': reviewActive,
+          },
+            React.createElement('summary', { className: 'qol-foldHead' },
+              React.createElement('span', { className: 'qol-foldTitle' }, t.experimentalReview),
+              React.createElement('span', { className: reviewActive ? 'qol-reviewState qol-reviewStateOn' : 'qol-reviewState' },
+                reviewActive ? t.reviewStatusOn : t.reviewStatusOff),
+              React.createElement('span', { className: 'qol-chevron', 'aria-hidden': true }, '\u25B8'),
+            ),
+            React.createElement('div', { className: 'qol-foldBody' },
+              React.createElement('div', { className: 'qol-row2' },
+                React.createElement(Field, { label: t.reviewMaxTokens, help: t.reviewMaxTokensHint },
+                  React.createElement(Input, {
+                    className: 'qol-input',
+                    inputMode: 'numeric',
+                    placeholder: t.reviewMaxTokensPlaceholder,
+                    value: draft.reviewMaxTokens ?? '',
+                    onChange: digitsOnly((v) => { setDraft({ reviewMaxTokens: v }) }),
+                  }),
+                ),
+                React.createElement(Field, { label: t.reviewEffort, help: t.reviewEffortHint },
+                  React.createElement('div', { className: 'qol-selectWrap' },
+                    React.createElement('select', {
+                      className: 'qol-select',
+                      'aria-label': t.reviewEffort,
+                      'data-qol-review-effort': draft.reviewEffort ?? 'inherit',
+                      value: draft.reviewEffort ?? 'inherit',
+                      onChange: (e) => { setDraft({ reviewEffort: e.target.value }) },
+                    }, REVIEW_EFFORTS.map((effort, index) => React.createElement('option', { key: effort, value: effort }, t.reviewEffortOptions[index]))),
+                    React.createElement('span', { className: 'qol-selectChevron', 'aria-hidden': true }, '\u25BE'),
+                  ),
+                ),
               ),
             ),
           ),
@@ -1148,6 +1167,19 @@ export function apply(ctx) {
     },
     QwenLocalSectionEntry,
   ))
+}
+
+/**
+ * Whether this draft enables at least one experimental reviewer override.
+ * Defaults (blank cap / inherit effort) keep the disclosure in its Off state.
+ * @param draft - reviewer draft fields.
+ * @returns true when a positive output cap or non-inherit effort is selected.
+ */
+export function reviewControlsActive(draft) {
+  const cap = String(draft?.reviewMaxTokens ?? '').trim()
+  const capOn = /^\d+$/.test(cap) && Number.parseInt(cap, 10) > 0
+  const effort = draft?.reviewEffort ?? 'inherit'
+  return capOn || effort !== 'inherit'
 }
 
 /**
