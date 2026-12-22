@@ -1,12 +1,12 @@
-# dsh-local-qol 设计稿（v0.4.6）
+# dsh-local-qol 设计稿（v0.4.7）
 
-> 最后更新：2026-12-19。本文只描述当前 v0.4.6 实现，旧 v0.2/v0.3 设计记录已移除。
+> 最后更新：2026-12-22。本文只描述当前 v0.4.7 实现，旧 v0.2/v0.3 设计记录已移除。
 
 ## 1. 定位与命名
 
 DSH 0.3.0 时代的本地 OpenAI 兼容 LLM 适配插件。零核心补丁、零 pi-ai patchfile，所有能力走插件公共缝：
 
-- npm 包名 `dsh-local-qol`，版本 `0.4.6`。
+- npm 包名 `dsh-local-qol`，版本 `0.4.7`。
 - 插件 `name = 'local-qol'`。
 - Provider 路由 id 默认仍是 `qwen38`（也可是配置里的 `provider` 数组）。保留这个旧 id 让存量会话、provider 引用和 `agent-default-model` 行继续解析。
 - Turn 用量详情直接显示消息 `source.provider/model` 的原值，因此本适配器显示 `qwen38/<model>`，即使配置的模型来自其他家族；`qwen38` 是保留的 route id，不是模型身份，也不改变实际路由。
@@ -100,6 +100,7 @@ DSH 0.3.0 时代的本地 OpenAI 兼容 LLM 适配插件。零核心补丁、零
 - `summarize(input, agent, signal)`：按目标 profile 选 trim knobs 与 window geometry；推导 cap `min(window - prefill - 2048, max(floor, capRatio × prefill))`，`floor = max(row maxTokens, profile.maxTokens)`；无解在调用前带几何数字拒绝；custom target 的精确 policy maxTokens 写本次 cap，默认目标写全局 cap；trim 图片/reasoning/tool 输出后调用 stock `super.summarize()`，引擎负责 replay 与 checkpoint。
 - 触发点 UI：absolute token，不再有百分比滑杆或 token 输入框。`?` 写明 auto 预留 = max(15%W, 最高16k且小窗口按25%缩小的下限, O+G)，手动滑杆范围 1..W−O−G，右侧值为滑杆上限。始终显示一行紧凑只读状态 `{pct}% · ~{T} / {W}`（如 `85% · ~891.3K / 1M`；不足 1M 用 K，达到或超过 1M 改用 M，`1048576→1M`、`2097152→2.1M`）。auto 模式不显示上限；标题右侧无文字标签的开关打开后，token 滑杆可调，状态实时反映滑杆（`compactTokenStatus`），并在同一行右侧显示 `滑杆上限 {max} tokens`（`W-O-G`）；滑杆右侧不再单放百分比。范围 `1..W-O-G`，状态显示用 `trigger.js` 的近似 K/M 格式。保存门：auto `T<=0`/`O+G>=W` 红字；手动超 `W-O-G` 红字；`T<50%W` 只黄条允许保存。字段不做任何自动重写/联动。
 - preset 声明的 backend 行 `maxTokens: 24576`、`headroomTokens: 0`；实际 cap/guard 每轮由 backend 推导。
+- preset 的 `tool-result-pruner` 使用尾部加权预算：`thresholdChars: 8192`、`headChars: 2048`、`tailChars: 3072`。只有文本超过 8192 码点才裁剪；结果保留首 2048 + 固定 39 码点 marker + 尾 3072，共 5159 字符，与 stock `4096/1024` 总量相同（issue #10）。
 - 摘要帽测试覆盖窗口几何、预算护栏、NInfer 实际事故、per-profile policies 与 cap 推导。
 
 ## 7. 设置页 UI
@@ -134,7 +135,7 @@ DSH 0.3.0 时代的本地 OpenAI 兼容 LLM 适配插件。零核心补丁、零
 ## 8. 迁移、升级与验证
 
 - preset id 迁移脚本处理 v3/v4 concatenated zstd frames，先结构预检 torn frame，再逐文件备份并只改 session header 的 `agentPreset` 和 `agent-preset/selected` 事件里的遗留 `qwen38-qol`/`local` 为 `qwen38`；保持首帧只含 header 行、原始尾换行，round-trip 校验，幂等。
-- 兼容：DSH 0.3.0-alpha.1..0.3.x（<0.4.0）用 v0.4.6（接口在已发布 alpha.1 与 rc.1..rc.4 上核对；运行实测 CLI 0.3.0-rc.2 与 DSH Desktop 0.3.0-rc.4 的 desktop profile）；0.2.2-alpha.2..rc.5 用 v0.3.10；更老宿主用 v0.3.3/v0.2.0。旧 profile 配置（顶层 + lines）解析兼容，普通 v0.3.x 会话保持 `qwen38` 不用迁移，仅很老的 `qwen38-qol` 会话需要归一。
+- 兼容：DSH 0.3.0-alpha.1..0.3.x（<0.4.0）用 v0.4.7（接口在已发布 alpha.1 与 rc.1..rc.4 上核对；运行实测 CLI 0.3.0-rc.2 与 DSH Desktop 0.3.0-rc.4 的 desktop profile）；0.2.2-alpha.2..rc.5 用 v0.3.10；更老宿主用 v0.3.3/v0.2.0。旧 profile 配置（顶层 + lines）解析兼容，普通 v0.3.x 会话保持 `qwen38` 不用迁移，仅很老的 `qwen38-qol` 会话需要归一。
 - 测试：`node --test "test/**/*.test.js"` 覆盖 config/env/legacy、wire 各 dialect/effort/budget、adapter 路由/探测/重试/流协议、backend policies/trim/cap、client 校验/映射/profile API/配置落盘、built bundle smoke、preset 名册与迁移脚本。
-- 测试（2026-12-19）：`node --test "test/**/*.test.js"` 233/233 通过（含可选 session affinity hint 与实验性 reviewer 覆盖）。
+- 测试（2026-12-22）：`node --test "test/**/*.test.js"` 234/234 通过（含尾部加权工具结果裁剪 preset 断言）。
 - 既有 v0.4 实测（2026-12-17）：`build-client` smoke 通过；真实 HTTP mock server 验证 custom profile 的 wire URL/model/effort/budget；真实 3090 UI 验证 Add/Edit/Delete、卡片/选择器显示与 composer 切换、auto/manual token 触发与状态行（~K/百分比）、早压缩黄条与越界拒绝保存。

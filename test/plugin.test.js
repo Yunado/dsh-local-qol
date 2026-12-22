@@ -318,7 +318,7 @@ test('package metadata: the bundle ships the generalized local preset path with 
 
 test('package metadata: DSH compatibility covers the published 0.3.0 prerelease interval', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-  assert.equal(pkg.version, '0.4.6')
+  assert.equal(pkg.version, '0.4.7')
   assert.equal(pkg.engines.dsh, '>=0.3.0-alpha.1 <0.4.0-0')
   // Hosts at 0.3.0-alpha.1 ship alpha.4 vendor packages and alpha.1 dsh packages;
   // these lower bounds keep peer ranges aligned with that first 0.3.0 tag.
@@ -327,6 +327,18 @@ test('package metadata: DSH compatibility covers the published 0.3.0 prerelease 
   assert.equal(pkg.peerDependencies['@deepseek-ai/schemastery'], '^3.20.0-alpha.4')
   assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-compaction-basic'], '^0.3.0-alpha.1')
   assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-llm'], '^0.3.0-alpha.1')
+})
+
+test('preset patch: tool-result pruning is tail-weighted at the same emitted budget', () => {
+  const preset = readFileSync(new URL('../presets/local.patch.yml', import.meta.url), 'utf8')
+  const match = preset.match(/thresholdChars: (\d+)\n\s+headChars: (\d+)\n\s+tailChars: (\d+)/)
+  assert.ok(match, 'preset must keep an explicit thresholdChars/headChars/tailChars block')
+  assert.deepEqual(match.slice(1).map(Number), [8192, 2048, 3072])
+  const markerChars = Array.from('\n\n[... tool result middle pruned ...]\n\n').length
+  assert.equal(markerChars, 39)
+  assert.equal(2048 + markerChars + 3072, 5159)
+  assert.equal(4096 + markerChars + 1024, 5159)
+  assert.ok(2048 + markerChars + 3072 <= 8192)
 })
 
 test('preset patch: references only prompt variables the host still registers', () => {

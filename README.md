@@ -14,42 +14,42 @@ A quality-of-life plugin for [DeepSeek Harness](https://github.com/deepseek-ai/d
 ## Install
 
 ```sh
-dsh plugin --profile web add github:Yunado/dsh-local-qol#v0.4.6
+dsh plugin --profile web add github:Yunado/dsh-local-qol#v0.4.7
 ```
 
 Recommended: pin a release tag (newest tag listed on [Releases](https://github.com/Yunado/dsh-local-qol/releases)); drop the `#tag` fragment to track `main`, the bleeding edge.
 
-DSH Desktop (runtime-tested on 0.3.0-rc.4): launch Desktop once so it initializes `$DSH_HOME/profiles/desktop`, fully quit it, install into that profile with the `dsh` command managed by Desktop itself (`dsh plugin --profile desktop add github:Yunado/dsh-local-qol#v0.4.6`), then reopen Desktop.
+DSH Desktop (runtime-tested on 0.3.0-rc.4): launch Desktop once so it initializes `$DSH_HOME/profiles/desktop`, fully quit it, install into that profile with the `dsh` command managed by Desktop itself (`dsh plugin --profile desktop add github:Yunado/dsh-local-qol#v0.4.7`), then reopen Desktop.
 
 Fresh install: start `dsh web` after this; the plugin's bundle patch **declares** the **`qwen38`** agent preset (card name `Local mode`; full roster with the qol compaction backend) and points the profile default at it when no default is configured. Nothing is generated on disk at boot. New sessions use it automatically.
 
-Upgrading an existing v0.3.x profile: **do not restart yet**. Stop `dsh web` first and follow [Upgrade from v0.3.x to v0.4.x](#upgrade-from-v03x-to-v04x) below. That installs the package and keeps the stable `qwen38` preset id, so ordinary v0.3.x sessions need no rewrite; the migration script only normalizes legacy `qwen38-qol` (and interim v0.4.0 `local`) ids to `qwen38` before v0.4.6 loads.
+Upgrading an existing v0.3.x profile: **do not restart yet**. Stop `dsh web` first and follow [Upgrade from v0.3.x to v0.4.x](#upgrade-from-v03x-to-v04x) below. That installs the package and keeps the stable `qwen38` preset id, so ordinary v0.3.x sessions need no rewrite; the migration script only normalizes legacy `qwen38-qol` (and interim v0.4.0 `local`) ids to `qwen38` before v0.4.7 loads.
 
 ## DSH compatibility
 
 | DSH host | Plugin | Status |
 |---|---|---|
-| 0.3.0-alpha.1 .. 0.3.x (<0.4.0; Node `^24.22.3` / `>=26.13.1`) | `#v0.4.6` | current line: named local profiles as composer model aliases, official-style Local LLM list/editor, local default-preset status line, stable preset id `qwen38` (card `Local mode`), 0.3.0-era standard roster, React 19 client runtime, exposed effort ladder off/low/medium/high/max with per-tier budgets and mapping, corrected Qwen4/MiniMax mapping, and summary images kept by default. Interface-checked on released `dsh-v0.3.0-alpha.1` and `rc.1..rc.4`; runtime-tested on CLI host `dsh-v0.3.0-rc.2` and DSH Desktop `0.3.0-rc.4` with the desktop profile |
+| 0.3.0-alpha.1 .. 0.3.x (<0.4.0; Node `^24.22.3` / `>=26.13.1`) | `#v0.4.7` | current line: named local profiles as composer model aliases, official-style Local LLM list/editor, local default-preset status line, stable preset id `qwen38` (card `Local mode`), 0.3.0-era standard roster, React 19 client runtime, exposed effort ladder off/low/medium/high/max with per-tier budgets and mapping, corrected Qwen4/MiniMax mapping, summary images kept by default, and tail-weighted tool-result pruning (2048/3072). Interface-checked on released `dsh-v0.3.0-alpha.1` and `rc.1..rc.4`; runtime-tested on CLI host `dsh-v0.3.0-rc.2` and DSH Desktop `0.3.0-rc.4` with the desktop profile |
 | 0.2.2-alpha.2 - 0.2.2-rc.5 | `#v0.3.10` | last 0.2.2 line (React 18 client runtime); v0.3.3 and older presets fail to mount there: upstream merged `list_agents` into the control plugin and dropped the `@deepseek-ai/dsh-tool-subagent-control/list-agents` export the old roster row referenced |
 | 0.2.1-alpha.1 - 0.2.2-alpha.1 (production ran 0.2.1-rc.2) | `#v0.3.3` | tested (production, 0.2.1-alpha.1 and 0.2.1-rc.2); older plugin tags fail every turn there, the host removed the built-in `{{cwd}}` prompt variable |
 | 0.2.0-rc.2 | `#v0.3.2` or `#v0.3.3` | tested (production); v0.3.3 only removes content on top, no new host requirements |
 | 0.1.7-alpha.1 - 0.2.0-rc.1 | `#v0.3.3` | should work, same seam batch, not exercised |
 | 0.1.6-alpha.2 and older | `#v0.2.0` | supported line |
 
-`main` targets the 0.3.0-era preset roster (`#v0.4.6`); 0.2.2-host users stay on `#v0.3.10`, older hosts on `#v0.2.0`.
+`main` targets the 0.3.0-era preset roster (`#v0.4.7`); 0.2.2-host users stay on `#v0.3.10`, older hosts on `#v0.2.0`.
 
 ## Upgrade from v0.3.x to v0.4.x
 
-v0.4.6 keeps the stable `qwen38` preset id and only renames its card to `Local mode`, so existing v0.3.x chats keep working without a preset rewrite. The old per-dialect settings form becomes a named-profile list/editor and multi-profile model routing is added. Do **host first**, and keep the host stopped during migration.
+v0.4.7 keeps the stable `qwen38` preset id and only renames its card to `Local mode`, so existing v0.3.x chats keep working without a preset rewrite. The old per-dialect settings form becomes a named-profile list/editor and multi-profile model routing is added. Do **host first**, and keep the host stopped during migration.
 
 1. **Stop `dsh web`** and any other process using this `DSH_HOME`; nothing should write sessions while they are migrated.
 2. **Back up** the profile (`cordis.patch.yml`, `package.json`, `pnpm-lock.yaml`, optional `.bak` copies) and `$DSH_HOME/sessions`. The migration script also makes its own timestamped session backup.
-3. **Host compatibility**: DSH must be **0.3.0-alpha.1 or newer within the 0.3.x line (`<0.4.0`)** with Node `^24.22.3` or `>=26.13.1`; interface-checked on released alpha.1 and rc.1..rc.4, runtime-tested on CLI `0.3.0-rc.2` and DSH Desktop `0.3.0-rc.4` with the desktop profile. If the host is 0.2.2, stay on plugin `#v0.3.10`; v0.4.6 cannot mount there.
+3. **Host compatibility**: DSH must be **0.3.0-alpha.1 or newer within the 0.3.x line (`<0.4.0`)** with Node `^24.22.3` or `>=26.13.1`; interface-checked on released alpha.1 and rc.1..rc.4, runtime-tested on CLI `0.3.0-rc.2` and DSH Desktop `0.3.0-rc.4` with the desktop profile. If the host is 0.2.2, stay on plugin `#v0.3.10`; v0.4.7 cannot mount there.
 4. **Install the v0.4 package** in the profile, without starting `dsh web` yet:
 
    ```sh
    cd <profile-dir>   # usually ~/.dsh/profiles/web; Windows: %USERPROFILE%\.dsh\profiles\web
-   npm pkg set 'dependencies.dsh-local-qol=github:Yunado/dsh-local-qol#v0.4.6'
+   npm pkg set 'dependencies.dsh-local-qol=github:Yunado/dsh-local-qol#v0.4.7'
    pnpm install
    ```
 
@@ -93,6 +93,7 @@ v0.4.6 keeps the stable `qwen38` preset id and only renames its card to `Local m
 - **Effort ladder and thinking budget cap.** The ladder is always exposed as **off/low/medium/high/max**, default `medium`. The **Thinking budget cap** switch (`effortControl`) controls only the per-tier reasoning budget: ON sends the selected effort name plus its cap; OFF still sends the selected effort name and keeps `enable_thinking: true`, but omits the reasoning budget cap, so thinking is bounded only by the output cap. Auxiliary compaction and title calls always force thinking off. The per-tier budgets default to **low 2048 / medium 4096 / high 8192 / max 16384**; the default output cap is **32768** and the answer-room guard always reserves **8192** tokens under the cap. Legacy `xhigh` is a hidden alias mirroring `max`.
 - **Automatic mapping with manual override.** Mapping follows model-family hints, `/v1/models` metadata, and supported-name lists parsed from HTTP 400 validation errors (nearest exact/higher/lower tier rules), remembered for the process, with one retry after learning. Manual `thinkingLevelMap` entries win tier by tier through the Advanced fold's inline **Manual effort mapping** section: off = automatic; on = four exposed tiers (`low/medium/high/max`) with editable wire names. Only tiers whose sent name differs from the tier name are pre-filled; identity mappings stay blank and show that tier's own name as placeholder (`low`, `medium`, `high`, `max`). The top-row-is-DSH / lower-row-is-sent-name explanation lives in the `?` help.
 - **Compaction backend and token trigger.** Summarization prefills are trimmed (recent reasoning only, images to text placeholders or kept, tool results capped). The summary call runs thinking-off and derives its output cap per call from the trimmed prefill and the context window; a prefill that cannot fit either side is refused before the call with the geometry numbers named. Automatic compaction fires at an independent **absolute token** trigger, no longer a percent slider that rewrites the output cap. Auto derives it per profile as `R = max(ceil(15%×W), min(16384, ceil(25%×W)), O+G)`, `T = W − R`, where `W` is contextWindow, `O` maxTokens and `G` the wall guard; manual can pin `1 ≤ T ≤ W−O−G`. Editing one field never changes another. Only impossible geometry (`O+G ≥ W`, budget-room failure, or manual `T` out of range) refuses save; a working trigger below 50% of the context window shows a non-blocking yellow warning. The compaction row is mounted by the `qwen38` preset (card name Local mode).
+- **Tail-weighted tool-result pruning.** The `qwen38` preset configures DSH's deterministic tool-result pruner at `thresholdChars: 8192`: only text content above that Unicode code-point limit is shortened. Above the threshold it retains the leading `headChars: 2048` and trailing `tailChars: 3072` around the fixed 39-code-point removal marker, emitting 5159 characters in total, the same as stock `4096/1024`. The extra tail budget keeps more test verdicts, stack tails and exit reasons, while the 2048-character head still retains opening context. This is preset configuration only (issue #10); it does not change ordinary chat or the compaction backend.
 - **Vision in tool results.** Resolved image blocks nested in tool results travel as multimodal tool messages (`image_url` content arrays); unreadable images degrade to text placeholders. Image pricing is pinned for the llama.cpp and NInfer families.
 - **Stream integrity checks.** A stream is complete only when the server reports a `finish_reason`; a cut-off stream (including a proxy's premature `[DONE]`) fails with `PROVIDER_PROTOCOL_ERROR` instead of being treated as a finished answer, tool call, or summary. Normal `stop` / `tool_calls` / `length` endings and the non-streaming path are unchanged.
 - **Tool-roster change notes.** Developer tool-addition or tool-removal messages ride as factual system notes (`Removed: …` / `Added: …`) ahead of the turn, so small local models do not retry tools that disappeared (issue #9).
@@ -138,6 +139,7 @@ The settings tab is the primary entry; headless profiles and patch/env accept th
 | Experimental reviewer | `reviewMaxTokens` (`_REVIEW_MAX_TOKENS`), `reviewEffort` (`_REVIEW_EFFORT`) | resolved default: cap unset/off, effort `inherit`; turning the UI Switch on seeds `reviewMaxTokens` to `4096` when no positive cap is stored. Cap accepts `0` or a positive integer; effort accepts `inherit`, `off`, `low`, `medium`, `high`, `max` |
 | Prefill trim | `summarize.images`, `summarize.keepTurns`, `summarize.toolChars`, `summarize.capRatio` (`_SUMMARIZE_IMAGES`, `_SUMMARIZE_KEEP_TURNS`, `_SUMMARIZE_TOOL_CHARS`, `_SUMMARIZE_CAP_RATIO`) | `keep`, `5`, `2000`, `0.75` |
 | Compaction trigger | `compactTriggerAuto`, `compactTriggerTokens` (tab; patch either field), legacy `compactThresholdPct` read-compatible | auto token trigger: `R=max(ceil(15%W), min(16384, ceil(25%W)), O+G)`, `T=W−R`; manual token `1..W−O−G`; legacy percent 50..99 preserved as equivalent manual token |
+| Tool-result pruner (preset only) | `thresholdChars`, `headChars`, `tailChars` on `tool-result-pruner` in the `preset-local` compaction group (not a plugin Config/env field) | `8192`, `2048`, `3072`; above threshold text is head + 39-code-point marker + tail = `5159` code points |
 
 ### Settings and fields explained
 
@@ -220,42 +222,42 @@ Host half = plain ESM JavaScript with JSDoc; the browser half is built by `scrip
 ## 安装
 
 ```sh
-dsh plugin --profile web add github:Yunado/dsh-local-qol#v0.4.6
+dsh plugin --profile web add github:Yunado/dsh-local-qol#v0.4.7
 ```
 
 推荐钉 release tag（最新 tag 见 [Releases](https://github.com/Yunado/dsh-local-qol/releases)）；去掉 `#tag` 即跟随前沿线 `main`。
 
-DSH Desktop（已在 0.3.0-rc.4 实测）：先启动一次 Desktop 初始化 `$DSH_HOME/profiles/desktop`，完全退出后，用 Desktop 自带管理的 `dsh` 命令装进该 profile（`dsh plugin --profile desktop add github:Yunado/dsh-local-qol#v0.4.6`），再重开 Desktop。
+DSH Desktop（已在 0.3.0-rc.4 实测）：先启动一次 Desktop 初始化 `$DSH_HOME/profiles/desktop`，完全退出后，用 Desktop 自带管理的 `dsh` 命令装进该 profile（`dsh plugin --profile desktop add github:Yunado/dsh-local-qol#v0.4.7`），再重开 Desktop。
 
 全新安装：装完后启动 `dsh web`。插件的 bundle patch **声明**了 **`qwen38`** agent preset（卡片名 `Local mode`，完整 roster + qol 压缩后端），未配置默认时把 profile 默认指向它，不在 boot 期间写盘生成任何东西。新会话自动使用。
 
-已有 v0.3.x profile 升级：**先不要重启**。先停 `dsh web`，照下面 [从 v0.3.x 升级到 v0.4.x](#从-v03x-升级到-v04x) 做：装包；稳定 `qwen38` preset id 不变，所以普通 v0.3.x 旧会话不用改写；可选跑脚本只把很老的 `qwen38-qol`（或过渡版 v0.4.0 的 `local`）归一成 `qwen38`，最后再让 v0.4.6 加载。
+已有 v0.3.x profile 升级：**先不要重启**。先停 `dsh web`，照下面 [从 v0.3.x 升级到 v0.4.x](#从-v03x-升级到-v04x) 做：装包；稳定 `qwen38` preset id 不变，所以普通 v0.3.x 旧会话不用改写；可选跑脚本只把很老的 `qwen38-qol`（或过渡版 v0.4.0 的 `local`）归一成 `qwen38`，最后再让 v0.4.7 加载。
 
 ## DSH 兼容性
 
 | DSH 宿主 | 插件版本 | 状态 |
 |---|---|---|
-| 0.3.0-alpha.1 .. 0.3.x（`<0.4.0`；Node `^24.22.3` / `>=26.13.1`） | `#v0.4.6` | 当前线：命名本地 profile 作为 composer 模型别名、官方风格 本地模型 列表/编辑器、本地默认 preset 状态行、稳定 preset id `qwen38`（卡片名 `Local mode`）、0.3.0 世代标准名册、React 19 客户端运行时、对外只暴露 off/low/medium/high/max + 逐档预算与映射、修正 Qwen4/MiniMax 映射、摘要默认保留图片。接口已在已发布 `dsh-v0.3.0-alpha.1` 与 `rc.1..rc.4` 上核对；运行实测 CLI 宿主 `dsh-v0.3.0-rc.2` 与 DSH Desktop `0.3.0-rc.4` 的 desktop profile |
+| 0.3.0-alpha.1 .. 0.3.x（`<0.4.0`；Node `^24.22.3` / `>=26.13.1`） | `#v0.4.7` | 当前线：命名本地 profile 作为 composer 模型别名、官方风格 本地模型 列表/编辑器、本地默认 preset 状态行、稳定 preset id `qwen38`（卡片名 `Local mode`）、0.3.0 世代标准名册、React 19 客户端运行时、对外只暴露 off/low/medium/high/max + 逐档预算与映射、修正 Qwen4/MiniMax 映射、摘要默认保留图片、工具结果尾部加权裁剪（2048/3072）。接口已在已发布 `dsh-v0.3.0-alpha.1` 与 `rc.1..rc.4` 上核对；运行实测 CLI 宿主 `dsh-v0.3.0-rc.2` 与 DSH Desktop `0.3.0-rc.4` 的 desktop profile |
 | 0.2.2-alpha.2 - 0.2.2-rc.5 | `#v0.3.10` | 0.2.2 的最后一条（React 18 客户端运行时）；v0.3.3 及更老的 preset 在该宿主上挂载失败：上游把 `list_agents` 并入 control 主插件并删除了旧名册引用的 `@deepseek-ai/dsh-tool-subagent-control/list-agents` 导出 |
 | 0.2.1-alpha.1 - 0.2.2-alpha.1（生产曾实跑 0.2.1-rc.2） | `#v0.3.3` | 实测通过（生产，0.2.1-alpha.1 与 0.2.1-rc.2）；更老的插件 tag 在该宿主上每轮必炸（上游移除了内置 `{{cwd}}` 提示词变量） |
 | 0.2.0-rc.2 | `#v0.3.2` 或 `#v0.3.3` | 实测通过（生产）；v0.3.3 在其上只做减法，不要求宿主新功能 |
 | 0.1.7-alpha.1 - 0.2.0-rc.1 | `#v0.3.3` | 应可用，同一批缝，未实测 |
 | 0.1.6-alpha.2 及更早 | `#v0.2.0` | 支持线 |
 
-`main` 已面向 0.3.0 宿主名册（`#v0.4.6`）；0.2.2 宿主请钉 `#v0.3.10`，更老的宿主钉 `#v0.2.0`。
+`main` 已面向 0.3.0 宿主名册（`#v0.4.7`）；0.2.2 宿主请钉 `#v0.3.10`，更老的宿主钉 `#v0.2.0`。
 
 ## 从 v0.3.x 升级到 v0.4.x
 
-v0.4.6 保持稳定的 `qwen38` preset id，只把卡片名改成 `Local mode`，所以现有 v0.3.x 聊天不需要改写 preset 继续可用。旧分线设置表单变成命名 profile 列表/编辑器，并加入多 profile 模型路由。必须先升宿主，迁移期间宿主保持停止。
+v0.4.7 保持稳定的 `qwen38` preset id，只把卡片名改成 `Local mode`，所以现有 v0.3.x 聊天不需要改写 preset 继续可用。旧分线设置表单变成命名 profile 列表/编辑器，并加入多 profile 模型路由。必须先升宿主，迁移期间宿主保持停止。
 
 1. **停掉 `dsh web`** 以及所有使用该 `DSH_HOME` 的进程，迁移会话时不能让宿主同时写。
 2. **备份** profile（`cordis.patch.yml`、`package.json`、`pnpm-lock.yaml` 等）和 `$DSH_HOME/sessions`。迁移脚本还会另建带时间戳的会话备份。
-3. **宿主兼容**：需要 DSH **0.3.0-alpha.1 或更新的 0.3.x 线（`<0.4.0`）**，Node `^24.22.3` 或 `>=26.13.1`；接口已在已发布 alpha.1 与 rc.1..rc.4 核对，运行实测 CLI `0.3.0-rc.2` 与 DSH Desktop `0.3.0-rc.4` 的 desktop profile。如果宿主是 0.2.2 线，继续用插件 `#v0.3.10`；v0.4.6 在那上面挂不起来。
+3. **宿主兼容**：需要 DSH **0.3.0-alpha.1 或更新的 0.3.x 线（`<0.4.0`）**，Node `^24.22.3` 或 `>=26.13.1`；接口已在已发布 alpha.1 与 rc.1..rc.4 核对，运行实测 CLI `0.3.0-rc.2` 与 DSH Desktop `0.3.0-rc.4` 的 desktop profile。如果宿主是 0.2.2 线，继续用插件 `#v0.3.10`；v0.4.7 在那上面挂不起来。
 4. **安装 v0.4 包**到 profile，但还不要启动 `dsh web`：
 
    ```sh
    cd <profile-dir>   # 通常是 ~/.dsh/profiles/web；Windows：%USERPROFILE%\.dsh\profiles\web
-   npm pkg set 'dependencies.dsh-local-qol=github:Yunado/dsh-local-qol#v0.4.6'
+   npm pkg set 'dependencies.dsh-local-qol=github:Yunado/dsh-local-qol#v0.4.7'
    pnpm install
    ```
 
@@ -299,6 +301,7 @@ v0.4.6 保持稳定的 `qwen38` preset id，只把卡片名改成 `Local mode`�
 - **effort 档位与思考预算上限。** 对外始终暴露 **off/low/medium/high/max**，默认 `medium`。**思考预算上限**开关（配置键 `effortControl`）只管逐档 reasoning budget：开 = 发送所选 effort 名与该档预算上限；关 = 仍发送所选 effort 名并保持 `enable_thinking: true`，只是不发 reasoning budget 上限，思考只受输出上限约束。压缩与标题等辅助调用始终强制 thinking off。逐档预算默认 **low 2048 / medium 4096 / high 8192 / max 16384**；默认输出上限 **32768**，正文预留护栏始终要求帽下留 **8192** token。旧 `xhigh` 是镜像 `max` 的隐藏别名。
 - **自动映射，可手动覆盖。** 映射来自模型家族提示、`/v1/models` 元数据，以及从 HTTP 400 校验错误里解析出的支持列表（精确/最近更高/更低档规则），进程内记住，学到后原请求重试一次。手动 `thinkingLevelMap` 按档优先，在高级设置展开后的 **手动 Effort 映射** 内联分区里：关 = 自动；开 = 四档（`low/medium/high/max`）可改 wire 名。未改名的档位用浅灰占位符显示自己的原名（`low`/`medium`/`high`/`max`），模型提示只预填真正改名的档位；“上排是 DSH 显示的档位、下排是发给模型的发送名”的解释放在 `?` 提示里。
 - **压缩后端与 token 触发点。** 摘要 prefill 先裁剪（只留近轮 reasoning、图片降占位或保留、工具结果按字数帽截断），摘要调用强制 thinking off，输出帽按裁剪后的 prefill 与上下文窗口逐次推导；两头都装不下的 prefill 在调用前带几何数字拒绝。自动压缩改为独立的**绝对 token 数**触发，不再用百分比滑杆去改输出上限。auto 按每个配置自己算：`R = max(ceil(15%×W), min(16384, ceil(25%×W)), O+G)`，`T = W − R`；W 是上下文窗口，O 是输出上限，G 是 wall guard。手动可钉 `1 ≤ T ≤ W−O−G`。改一个字段不会改另一个。只有几何无解（`O+G ≥ W`、预算预留超帽、手动 T 越界）才红字拒绝保存；能跑但低于上下文窗口 50% 的触发起黄条、仍可保存。压缩行由 `qwen38` preset（卡片名 Local mode）挂载。
+- **尾部加权的工具结果裁剪。** `qwen38` preset 把 DSH 的确定性工具结果 pruner 配成 `thresholdChars: 8192`：只有文本内容超过这个 Unicode 码点阈值才缩短。超过阈值时保留开头 `headChars: 2048` 和结尾 `tailChars: 3072`，中间夹固定的 39 码点删除标记，总输出 5159 字符，与 stock `4096/1024` 总量相同。多出来的尾部额度保留更多测试结论、栈尾和退出原因，2048 字符的开头仍保留起始上下文。这只是 preset 配置（issue #10），不改普通聊天或压缩后端。
 - **工具结果里的图片。** 嵌套在工具结果里的图片以多模态 tool 消息（`image_url` content 数组）上传；读不出的图退化为文本占位符。llama.cpp 系与 NInfer 的图片计价已钉。
 - **流完整性校验。** 只有服务端给出 `finish_reason` 的流才算完整；中途断掉（含代理提前发 `[DONE]`）按 `PROVIDER_PROTOCOL_ERROR` 报错，不会把截断的回答、工具调用或摘要当作完成。正常 `stop` / `tool_calls` / `length` 结束与非流式路径不变。
 - **工具清单变更提示。** 宿主发出的 developer 工具增删消息以事实性 system note（`Removed: …` / `Added: …`）提前上线，小模型不再盲重试已消失的工具（issue #9）。
@@ -344,6 +347,7 @@ DSH 设置 → **本地模型**：
 | 实验性 reviewer | `reviewMaxTokens`（`_REVIEW_MAX_TOKENS`）、`reviewEffort`（`_REVIEW_EFFORT`） | 解析默认：输出帽未设/关闭，档位 `inherit`；UI Switch 打开时若无正数帽则初始为 `4096`。输出帽接受 `0` 或正整数；档位接受 `inherit`、`off`、`low`、`medium`、`high`、`max` |
 | Prefill 裁剪 | `summarize.images`、`summarize.keepTurns`、`summarize.toolChars`、`summarize.capRatio`（`_SUMMARIZE_IMAGES`、`_SUMMARIZE_KEEP_TURNS`、`_SUMMARIZE_TOOL_CHARS`、`_SUMMARIZE_CAP_RATIO`） | `keep`、`5`、`2000`、`0.75` |
 | 压缩触发 | `compactTriggerAuto`、`compactTriggerTokens`（设置页；patch 也可写两字段），兼容读旧 `compactThresholdPct` | auto：`R=max(ceil(15%W), min(16384, ceil(25%W)), O+G)`、`T=W−R`；手动 `1..W−O−G`；旧百分比 50..99 保留为等价手动 token |
+| 工具结果裁剪（preset） | `thresholdChars`、`headChars`、`tailChars`（`preset-local` 压缩组里 `tool-result-pruner`，不是本插件的 Config/env 字段） | `8192`、`2048`、`3072`；超阈值文本 = 头 + 39 码点 marker + 尾 = `5159` 码点 |
 
 ### 设置项与字段说明
 

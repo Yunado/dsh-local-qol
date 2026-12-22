@@ -98,9 +98,12 @@
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
                 config:
+                  # Tail-weighted split from issue #10: verdicts, stack tails and
+                  # exit reasons cluster near the end. Keeps the same 5159 chars
+                  # as stock 4096/1024: head 2048 + marker 39 + tail 3072.
                   thresholdChars: 8192
-                  headChars: 4096
-                  tailChars: 1024
+                  headChars: 2048
+                  tailChars: 3072
           - id: delegation
             name: cordis:group
             group: true
